@@ -1,6 +1,7 @@
 """Tests for the train/dev/test splits. The database is temporary."""
 
 from contextlib import closing
+from datetime import date, timedelta
 
 import pytest
 
@@ -12,7 +13,9 @@ from rt_forecast.splits import (
     TEST_START,
     event_splits,
     events_in,
+    film_dates,
     split_of,
+    walk_forward_folds,
 )
 
 NOW = "2026-11-29T00:00:00Z"
@@ -133,3 +136,63 @@ def test_groups_never_overlap_and_stay_in_time_order(conn):
 def test_events_in_rejects_unknown_split(conn):
     with pytest.raises(ValueError):
         events_in(conn, "validation")
+
+
+# --- walk_forward_folds: time-ordered rounds over train + dev --------------
+
+
+def add_history(conn):
+    """Films on 20 Mondays from 2026-03-02 (1 to 3 films each), plus test and live films."""
+    day = date(2026, 3, 2)
+    for week in range(20):
+        for film in range(week % 3 + 1):
+            add_market(conn, f"KXRT-W{week}F{film}-50", f"{day.isoformat()}T15:00:00Z")
+        day += timedelta(weeks=1)
+    add_market(conn, "KXRT-TEST-50", "2026-10-19T15:00:00Z")
+    add_market(conn, "KXRT-LIVE-50", "2026-12-07T15:00:00Z", result=None)
+
+
+def test_folds_only_learn_from_the_past(conn):
+    add_history(conn)
+    dates = film_dates(conn)
+    for fold in walk_forward_folds(conn, n_folds=4, min_train=10):
+        assert max(dates[e] for e in fold.train) < min(dates[e] for e in fold.validate)
+        assert all(dates[e] < fold.validate_from for e in fold.train)
+
+
+def test_folds_cover_each_later_film_once_in_order(conn):
+    add_history(conn)
+    folds = walk_forward_folds(conn, n_folds=4, min_train=10)
+    assert len(folds) == 4
+    validated = [e for fold in folds for e in fold.validate]
+    assert len(validated) == len(set(validated))  # no film checked twice
+    assert set(validated) | set(folds[0].train) == set(
+        events_in(conn, "train") + events_in(conn, "dev")
+    )
+    starts = [fold.validate_from for fold in folds]
+    assert starts == sorted(starts)
+    sizes = [len(fold.train) for fold in folds]
+    assert sizes == sorted(sizes) and sizes[0] >= 10  # training set only grows
+
+
+def test_folds_never_touch_test_or_live(conn):
+    add_history(conn)
+    for fold in walk_forward_folds(conn, n_folds=4, min_train=10):
+        assert "KXRT-TEST" not in fold.train + fold.validate
+        assert "KXRT-LIVE" not in fold.train + fold.validate
+
+
+def test_films_from_the_same_monday_stay_together(conn):
+    add_history(conn)
+    dates = film_dates(conn)
+    for fold in walk_forward_folds(conn, n_folds=4, min_train=10):
+        same_days = {e for e, d in dates.items() if fold.validate_from <= d <= fold.validate_to}
+        assert set(fold.validate) == same_days - {"KXRT-TEST", "KXRT-LIVE"}
+
+
+def test_too_few_films_is_an_error(conn):
+    add_history(conn)
+    with pytest.raises(ValueError):
+        walk_forward_folds(conn, n_folds=4, min_train=1000)
+    with pytest.raises(ValueError):
+        walk_forward_folds(conn, n_folds=0)

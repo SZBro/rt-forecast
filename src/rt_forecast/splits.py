@@ -32,6 +32,7 @@ import argparse
 import re
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 
 from rt_forecast.db.db import get_connection, load_settings
 
@@ -60,8 +61,8 @@ def split_of(settle_date: str) -> str:
     return "live"
 
 
-def event_splits(conn: sqlite3.Connection) -> dict[str, str]:
-    """Every KXRT film (event ticker) and its group.
+def film_dates(conn: sqlite3.Connection) -> dict[str, str]:
+    """Every KXRT film (event ticker) and the one date that decides its group.
 
     A film's date is the latest *scheduled* settlement time (settles_at) of its
     markets: one date per film, so all its markets share a group. Scheduled,
@@ -81,13 +82,17 @@ def event_splits(conn: sqlite3.Connection) -> dict[str, str]:
         GROUP BY event_ticker
         """
     ).fetchall()
-    groups = {}
+    dates = {}
     for event, settles_at, n_results in rows:
-        split = split_of(settles_at)
-        if split != "live" and n_results == 0:
+        if split_of(settles_at) != "live" and n_results == 0:
             continue  # voided: nothing to score against
-        groups[event] = split
-    return groups
+        dates[event] = settles_at
+    return dates
+
+
+def event_splits(conn: sqlite3.Connection) -> dict[str, str]:
+    """Every KXRT film (event ticker) and its group (see film_dates for the rules)."""
+    return {event: split_of(date) for event, date in film_dates(conn).items()}
 
 
 def events_in(conn: sqlite3.Connection, split: str) -> list[str]:
@@ -95,6 +100,87 @@ def events_in(conn: sqlite3.Connection, split: str) -> list[str]:
     if split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     return sorted(event for event, s in event_splits(conn).items() if s == split)
+
+
+@dataclass(frozen=True)
+class Fold:
+    """One walk-forward round: learn from `train`, check on `validate`."""
+
+    train: list[str]  # every film that settled before validate_from
+    validate: list[str]  # the films in this round's block
+    validate_from: str  # first settlement date in the block
+    validate_to: str  # last settlement date in the block
+
+
+def walk_forward_folds(
+    conn: sqlite3.Connection, n_folds: int = 4, min_train: int = 20
+) -> list[Fold]:
+    """Time-ordered rounds over train + dev films, for comparing and tuning models.
+
+    One dev block covers one season (late summer), so a model tuned only on it
+    might just be good at late-summer films. Walk-forward checks it on several
+    later blocks instead, each time learning only from films that came before:
+
+        round 1: learn from films 1..20     check on the next block
+        round 2: learn from films 1..34     check on the next block
+        ...                                  (the training set only grows)
+
+    - Test films are never in any round: test is still scored once, at the end.
+    - Blocks are cut between settlement dates, never inside one, so films that
+      settled the same Monday stay together.
+    - The first `min_train` films are only ever learned from, so no round
+      trains on too few films. The rest of the dates are split into `n_folds`
+      blocks with about the same number of settlement Mondays each.
+    - Train and dev are frozen (fixed cutoffs, all settled), so the rounds are
+      the same on every run.
+
+    Average a model's scores across rounds to compare models; the spread
+    between rounds shows how much results vary from season to season.
+    """
+    if n_folds < 1 or min_train < 1:
+        raise ValueError("n_folds and min_train must be at least 1")
+    dates = {e: d for e, d in film_dates(conn).items() if split_of(d) in ("train", "dev")}
+    by_date: dict[str, list[str]] = {}
+    for event, date in dates.items():
+        by_date.setdefault(date, []).append(event)
+    days = sorted(by_date)
+
+    # The first day whose earlier films reach min_train starts the first block.
+    seen, first = 0, None
+    for i, day in enumerate(days):
+        if seen >= min_train:
+            first = i
+            break
+        seen += len(by_date[day])
+    if first is None or len(days) - first < n_folds:
+        raise ValueError(
+            f"not enough films for {n_folds} folds after {min_train} training films "
+            f"({len(dates)} train + dev films on {len(days)} dates)"
+        )
+
+    folds = []
+    for block in _even_chunks(days[first:], n_folds):
+        start = block[0]
+        folds.append(
+            Fold(
+                train=sorted(e for e, d in dates.items() if d < start),
+                validate=sorted(e for day in block for e in by_date[day]),
+                validate_from=start,
+                validate_to=block[-1],
+            )
+        )
+    return folds
+
+
+def _even_chunks(items: list[str], n: int) -> list[list[str]]:
+    """Split items into n consecutive chunks whose sizes differ by at most one."""
+    size, extra = divmod(len(items), n)
+    chunks, start = [], 0
+    for i in range(n):
+        end = start + size + (1 if i < extra else 0)
+        chunks.append(items[start:end])
+        start = end
+    return chunks
 
 
 def main() -> None:

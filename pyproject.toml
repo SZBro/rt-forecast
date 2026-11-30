@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28.1",
+    "matplotlib>=3.11.2",
+    "numpy>=2.4.6",
     "pandas>=3.1.1",
     "python-dotenv>=1.2.4",
 ]
@@ -18,6 +20,7 @@ rt-collect-loop = "rt_forecast.collectors.kalshi_live:main_loop"
 rt-collect-gaps = "rt_forecast.collectors.gaps:main"
 rt-backfill-kalshi = "rt_forecast.collectors.kalshi_backfill:main"
 rt-splits = "rt_forecast.splits:main"
+rt-market-baseline = "rt_forecast.models.market_baseline:main"
 
 # Makes `src/rt_forecast` an installable package, so `import rt_forecast`
 # works from scripts, tests and the server without path hacks.
