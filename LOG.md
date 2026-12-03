@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-02: Merge duplicate Kaggle reviews
+- **What:** Deduplicated the local critic-reviews CSV from 1,130,017 to 1,010,537 rows, removing 119,480 repeated rows. Matched nonblank reviews by film, critic, outlet, and case/whitespace-normalized text; blank-text rows were merged only when every column matched. Kept first-occurrence metadata on conflicts (9 groups had conflicting dates; one also had conflicting score and label), and retained the original compressed CSV unchanged under `data/raw/kaggle/`.
+- **Why:** Repeated reviews would otherwise inflate counts and bias review-based analyses.
+- **Files:** `data/kaggle-rotten-tomatoes/rotten_tomatoes_critic_reviews.csv` (local/ignored), `LOG.md`.
+- **Where:** `data/kaggle-import` (task #7). By: Claude.
+
 ## 2026-11-20: Kaggle Rotten Tomatoes import (task #7)
 - **What:** Added `rt-import-kaggle` to download-site-independent CSV import plumbing, gzip and record both Kaggle CSVs in `raw_fetches`, map movie and review fields into `films`, `film_genres`, and `reviews`, normalize dates and Fresh/Rotten labels, and preserve duplicate Kaggle review keys with a row-number disambiguator. Recorded the Kaggle license as **CC0: Public Domain**.
 - **Why:** Historical labeled reviews are needed for baselines and backtests. The importer is rerunnable, source-tagged, and keeps raw gzipped copies under ignored `data/`.
