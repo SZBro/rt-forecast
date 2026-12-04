@@ -85,6 +85,18 @@ Adding a package: `uv add <name>` (or `uv add --dev <name>` for dev tools), then
 
 Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tests in `tests/`. Data is written to `data/` (not committed).
 
+## Wikidata film metadata
+
+Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:
+
+```bash
+uv run rt-backfill-wikidata --year 2015
+```
+
+Each run saves the raw SPARQL responses under `data/raw/wikidata/`, then loads
+film metadata, genres, directors, and writers into SQLite. The command can be
+rerun safely.
+
 ## Roadmap
 
 | Week | Dates | Focus |
