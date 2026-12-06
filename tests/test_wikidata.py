@@ -26,8 +26,9 @@ def binding(**values):
 FILM = {
     **binding(
         movieLabel="Example Film",
-        rtId="example_film",
-        releaseDate="2020-03-04T00:00:00Z",
+        rtId="m/example_film",
+        releaseDate="+2020-03-04T00:00:00Z",
+        releasePrecision="11",
         genres="Drama|Comedy",
         distributors="Example Pictures",
         runtime="105",
@@ -68,9 +69,20 @@ def db(tmp_path):
 
 def test_query_builders_filter_a_single_year_and_separate_credits():
     query = films_query(2020)
-    assert '"2020-01-01T00:00:00Z"^^xsd:dateTime' in query
-    assert '"2021-01-01T00:00:00Z"^^xsd:dateTime' in query
+    assert "MIN(?rtIdValue) AS ?rtId" in query
+    assert "ORDER BY ?movie" in query
+    assert "p:P577 ?dateStatement" in query
+    assert "?dateStatement psv:P577 ?dateValue" in query
+    assert "?dateValue wikibase:timeValue ?releaseDate" in query
+    assert "wikibase:timePrecision ?releasePrecision" in query
+    assert "FILTER NOT EXISTS" in query
+    assert "?betterDate < ?releaseDate" in query
+    assert "pq:P291" not in query
+    assert "FILTER(YEAR(?releaseDate) = 2020)" in query
     assert "wdt:P1258" in query
+    assert "VALUES ?filmType { wd:Q11424 wd:Q202866 wd:Q20650540 wd:Q29168811 }" in query
+    assert "?movie wdt:P31 ?filmType" in query
+    assert "wdt:P31 wd:Q11424" not in query
     credits = credits_query(2020, ["Q100"])
     assert 'BIND("director" AS ?role)' in credits
     assert 'BIND("writer" AS ?role)' in credits
@@ -106,7 +118,7 @@ def test_collector_loads_films_genres_people_and_roles_idempotently(db):
         "Example Pictures",
         "PG-13",
         "Q100",
-        "example_film",
+        "m/example_film",
     )
     assert [tuple(row) for row in db.execute("SELECT genre FROM film_genres ORDER BY genre")] == [
         ("Comedy",),
@@ -129,12 +141,39 @@ def test_collector_loads_films_genres_people_and_roles_idempotently(db):
     assert len(client.queries) == 4
 
 
+def test_year_precision_keeps_release_year_and_clears_fabricated_date(db):
+    db.execute(
+        """INSERT INTO films
+               (title, release_year, release_date, wikidata_qid, rt_slug, created_at)
+           VALUES ('Example Film', 2015, '2015-01-01', 'Q100', 'm/example_film',
+                   '2026-12-02T00:00:00Z')"""
+    )
+    year_only_film = {
+        **FILM,
+        "releaseDate": {"type": "literal", "value": "+2015-01-01T00:00:00Z"},
+        "releasePrecision": {"type": "literal", "value": "9"},
+    }
+
+    class YearOnlyWikidata(FakeWikidata):
+        def query(self, query):
+            self.queries.append(query)
+            return [year_only_film] if "?genreLabel" in query else []
+
+    WikidataCollector(db, YearOnlyWikidata()).run_year(2015)
+
+    film = db.execute(
+        "SELECT release_year, release_date FROM films WHERE wikidata_qid = 'Q100'"
+    ).fetchone()
+    assert tuple(film) == (2015, None)
+
+
 def test_collector_matches_existing_film_by_rt_slug_and_preserves_kaggle_id(db):
     db.execute(
         """INSERT INTO films
-               (title, release_year, wide_release_date, rt_slug, kaggle_id, created_at)
-           VALUES ('Existing title', 2020, '2020-03-06', 'example_film', 'kaggle-1',
-                   '2026-12-02T00:00:00Z')"""
+               (title, release_year, wide_release_date, mpaa_rating, runtime_min, distributor,
+                wikidata_qid, rt_slug, kaggle_id, created_at)
+           VALUES ('Existing title', 2020, '2020-03-06', 'R', 99, 'Existing Distributor',
+                   'Q100', 'm/old_random_id', 'kaggle-1', '2026-12-02T00:00:00Z')"""
     )
     collector = WikidataCollector(db, FakeWikidata())
 
@@ -142,9 +181,21 @@ def test_collector_matches_existing_film_by_rt_slug_and_preserves_kaggle_id(db):
 
     row = db.execute(
         "SELECT COUNT(*), MAX(kaggle_id), MAX(wikidata_qid), MAX(wide_release_date), "
-        "MAX(title), MAX(release_year) FROM films"
+        "MAX(title), MAX(release_year), MAX(rt_slug), MAX(mpaa_rating), MAX(runtime_min), "
+        "MAX(distributor) FROM films"
     ).fetchone()
-    assert tuple(row) == (1, "kaggle-1", "Q100", "2020-03-06", "Existing title", 2020)
+    assert tuple(row) == (
+        1,
+        "kaggle-1",
+        "Q100",
+        "2020-03-06",
+        "Existing title",
+        2020,
+        "m/example_film",
+        "R",
+        99,
+        "Existing Distributor",
+    )
 
 
 def test_collector_batches_credits_for_large_years(db):
@@ -155,7 +206,8 @@ def test_collector_batches_credits_for_large_years(db):
                 **binding(
                     movieLabel=f"Film {qid_number}",
                     rtId=f"m/film_{qid_number}",
-                    releaseDate="2020-03-04T00:00:00Z",
+                    releaseDate="+2020-03-04T00:00:00Z",
+                    releasePrecision="11",
                 ),
                 "movie": {
                     "type": "uri",
@@ -200,17 +252,89 @@ def test_collector_batches_credits_for_large_years(db):
     assert [query.count("wd:Q") for query in credit_queries] == [100, 1]
 
 
-def test_collector_rejects_mismatched_film_and_rotten_tomatoes_ids(db):
+def test_collector_skips_conflicting_film_and_commits_valid_film(db, caplog):
     db.execute(
         """INSERT INTO films (title, wikidata_qid, rt_slug, created_at)
-           VALUES ('Other film', 'Q999', 'some_other_film', '2026-12-02T00:00:00Z')"""
+           VALUES ('Other film', 'Q999', 'm/some_other_film', '2026-12-02T00:00:00Z')"""
     )
-    altered = {**FILM, "rtId": {"type": "literal", "value": "some_other_film"}}
-    client = FakeWikidata()
-    client.query = lambda query: [altered] if "?genreLabel" in query else []
+    conflicting = {**FILM, "rtId": {"type": "literal", "value": "m/some_other_film"}}
+    valid = {
+        **FILM,
+        "movieLabel": {"type": "literal", "value": "Valid film"},
+        "rtId": {"type": "literal", "value": "m/valid_film"},
+        "movie": {"type": "uri", "value": "http://www.wikidata.org/entity/Q101"},
+    }
 
-    with pytest.raises(ValueError, match="conflicting identifiers"):
-        WikidataCollector(db, client).run_year(2020)
+    class MixedWikidata(FakeWikidata):
+        def query(self, query):
+            self.queries.append(query)
+            return [valid, conflicting] if "?genreLabel" in query else []
+
+    result = WikidataCollector(db, MixedWikidata()).run_year(2020)
+
+    assert result.films == 1
+    assert result.skipped_conflicts == 1
+    assert (
+        db.execute("SELECT wikidata_qid FROM films WHERE rt_slug = 'm/valid_film'").fetchone()[0]
+        == "Q101"
+    )
+    assert db.execute("SELECT count(*) FROM films WHERE wikidata_qid = 'Q100'").fetchone()[0] == 0
+    assert "skipping Wikidata film Q100" in caplog.text
+
+
+def test_collector_deterministically_skips_duplicate_rt_id_and_reruns(db):
+    duplicate_b = {
+        **FILM,
+        "movieLabel": {"type": "literal", "value": "Film B"},
+        "rtId": {"type": "literal", "value": "m/shared_rt_id"},
+        "movie": {"type": "uri", "value": "http://www.wikidata.org/entity/Q101"},
+    }
+    duplicate_a = {
+        **FILM,
+        "movieLabel": {"type": "literal", "value": "Film A"},
+        "rtId": {"type": "literal", "value": "m/shared_rt_id"},
+        "movie": {"type": "uri", "value": "http://www.wikidata.org/entity/Q100"},
+    }
+
+    class DuplicateIdWikidata(FakeWikidata):
+        def query(self, query):
+            self.queries.append(query)
+            return [duplicate_b, duplicate_a] if "?genreLabel" in query else []
+
+    collector = WikidataCollector(db, DuplicateIdWikidata())
+    first = collector.run_year(2020)
+    second = collector.run_year(2020)
+
+    assert first.films == second.films == 1
+    assert first.skipped_conflicts == second.skipped_conflicts == 1
+    assert (
+        db.execute("SELECT wikidata_qid FROM films WHERE rt_slug = 'm/shared_rt_id'").fetchone()[0]
+        == "Q100"
+    )
+    assert db.execute("SELECT count(*) FROM films").fetchone()[0] == 1
+
+
+def test_credits_only_loads_qids_from_requested_year_without_films_query(db):
+    db.executemany(
+        """INSERT INTO films (title, release_year, wikidata_qid, rt_slug, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        [
+            ("2020 film", 2020, "Q100", "m/rt_2020", "2026-12-02T00:00:00Z"),
+            ("2021 film", 2021, "Q101", "m/rt_2021", "2026-12-02T00:00:00Z"),
+        ],
+    )
+    client = FakeWikidata()
+
+    result = WikidataCollector(db, client).run_year(2020, credits_only=True)
+
+    assert result.films == 1
+    assert result.people == 2
+    assert result.film_people == 2
+    assert result.genres == 0
+    assert len(client.queries) == 1
+    assert "VALUES ?movie { wd:Q100 }" in client.queries[0]
+    assert "Q101" not in client.queries[0]
+    assert "?genreLabel" not in client.queries[0]
 
 
 def test_client_sets_user_agent_and_archives_raw_response(tmp_path):
@@ -218,6 +342,7 @@ def test_client_sets_user_agent_and_archives_raw_response(tmp_path):
 
     def handler(request):
         assert request.url.path == httpx.URL(ENDPOINT).path
+        assert request.url.host == httpx.URL(ENDPOINT).host
         assert request.url.params["query"] == "SELECT * WHERE {}"
         assert request.url.params["format"] == "json"
         assert request.headers["User-Agent"] == USER_AGENT
@@ -268,6 +393,33 @@ def test_client_posts_long_queries_and_saves_the_query_text(tmp_path):
 
     request_path = tmp_path / saved[0].file_path.replace("_response.json.gz", "_request.sparql")
     assert request_path.read_text(encoding="utf-8") == query
+
+
+def test_client_uses_longer_backoff_for_rate_limits(tmp_path):
+    sleeps = []
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if len(requests) < 3:
+            return httpx.Response(429, request=request)
+        return httpx.Response(200, json={"results": {"bindings": []}}, request=request)
+
+    client = WikidataClient(
+        tmp_path,
+        transport=httpx.MockTransport(handler),
+        min_interval_s=0,
+        max_retries=2,
+        backoff_s=1,
+        sleep=sleeps.append,
+    )
+    try:
+        assert client.query("SELECT * WHERE {}") == []
+    finally:
+        client.close()
+
+    assert sleeps == [30, 60]
+    assert len(requests) == 3
 
 
 def test_client_reports_http_errors_without_exposing_the_full_query_url(tmp_path):

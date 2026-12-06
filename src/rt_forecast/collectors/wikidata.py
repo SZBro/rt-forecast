@@ -40,7 +40,7 @@ from rt_forecast.db.db import (
 
 log = logging.getLogger("rt_forecast.wikidata")
 
-ENDPOINT = "https://query.wikidata.org/sparql"
+ENDPOINT = "https://query-next.wikidata.org/sparql"
 USER_AGENT = (
     f"rt-forecast/{rt_forecast.__version__} "
     "(Wikidata metadata collector; https://github.com/SZBro/rt-forecast)"
@@ -50,6 +50,8 @@ RETRY_STATUSES = {429, 500, 502, 503, 504}
 MAX_RETRIES = 3
 MAX_GET_QUERY_LENGTH = 1800
 CREDITS_BATCH_SIZE = 100
+RATE_LIMIT_BACKOFF_S = (30.0, 60.0)
+FILM_TYPE_QIDS = ("Q11424", "Q202866", "Q20650540", "Q29168811")
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,10 @@ class WikidataError(Exception):
         self.status_code = status_code
 
 
+class FilmIdentifierConflict(ValueError):
+    """The Wikidata QID and Rotten Tomatoes ID point to different films."""
+
+
 @dataclass(frozen=True)
 class YearResult:
     year: int
@@ -77,6 +83,7 @@ class YearResult:
     genres: int
     people: int
     film_people: int
+    skipped_conflicts: int
 
 
 def _year_bounds(year: int) -> tuple[str, str]:
@@ -89,21 +96,43 @@ def _year_bounds(year: int) -> tuple[str, str]:
 
 
 def films_query(year: int) -> str:
-    """Return one year's film metadata query, aggregating multi-value fields."""
-    start, end = _year_bounds(year)
+    """Return one year's metadata using the earliest release date worldwide."""
+    _year_bounds(year)
+    film_types = " ".join(f"wd:{qid}" for qid in FILM_TYPE_QIDS)
     return f"""
-SELECT ?movie ?movieLabel (SAMPLE(?rtIdValue) AS ?rtId) (MIN(?publicationDate) AS ?releaseDate)
+SELECT ?movie ?movieLabel (MIN(?rtIdValue) AS ?rtId)
+       ?releaseDate ?releasePrecision
        (GROUP_CONCAT(DISTINCT ?genreLabel; separator="|") AS ?genres)
        (GROUP_CONCAT(DISTINCT ?distributorLabel; separator="|") AS ?distributors)
        (SAMPLE(?runtimeValue) AS ?runtime)
        (GROUP_CONCAT(DISTINCT ?ratingLabel; separator="|") AS ?ratings)
 WHERE {{
-  ?movie wdt:P31 wd:Q11424;
-         wdt:P1258 ?rtIdValue;
-         wdt:P577 ?publicationDate.
+  VALUES ?filmType {{ {film_types} }}
+  ?movie wdt:P31 ?filmType;
+         wdt:P1258 ?rtIdValue.
   ?movie rdfs:label ?movieLabel.
   FILTER(LANG(?movieLabel) = "en")
-  FILTER(?publicationDate >= {start} && ?publicationDate < {end})
+
+  {{
+    SELECT ?movie ?releaseDate ?releasePrecision WHERE {{
+      ?movie p:P577 ?dateStatement.
+      ?dateStatement psv:P577 ?dateValue.
+      ?dateValue wikibase:timeValue ?releaseDate;
+                 wikibase:timePrecision ?releasePrecision.
+
+      FILTER NOT EXISTS {{
+        ?movie p:P577 ?betterStatement.
+        ?betterStatement psv:P577 ?betterDateValue.
+        ?betterDateValue wikibase:timeValue ?betterDate;
+                         wikibase:timePrecision ?betterPrecision.
+        FILTER(
+          ?betterDate < ?releaseDate ||
+          (?betterDate = ?releaseDate && ?betterPrecision > ?releasePrecision)
+        )
+      }}
+    }}
+  }}
+  FILTER(YEAR(?releaseDate) = {year})
 
   OPTIONAL {{
     ?movie wdt:P136 ?genre.
@@ -122,7 +151,8 @@ WHERE {{
     FILTER(LANG(?ratingLabel) = "en")
   }}
 }}
-GROUP BY ?movie ?movieLabel
+GROUP BY ?movie ?movieLabel ?releaseDate ?releasePrecision
+ORDER BY ?movie
 """.strip()
 
 
@@ -196,6 +226,16 @@ class WikidataClient:
                 self._sleep(wait)
         self._last_request_at = self._clock()
 
+    def _retry_delay(self, attempt: int, response: httpx.Response | None) -> float:
+        retry_after = response.headers.get("Retry-After") if response else None
+        server_delay = float(retry_after) if retry_after and retry_after.isdigit() else 0.0
+        if response is not None and response.status_code == 429:
+            minimum = RATE_LIMIT_BACKOFF_S[min(attempt, len(RATE_LIMIT_BACKOFF_S) - 1)]
+            return max(minimum, server_delay)
+        if server_delay:
+            return server_delay
+        return self.backoff_s * 2**attempt
+
     def _save_raw(self, response: httpx.Response, sparql: str) -> RawFetch:
         now = datetime.now(UTC)
         rel = Path(
@@ -248,13 +288,7 @@ class WikidataClient:
                     )
 
             if attempt < self.max_retries:
-                retry_after = response.headers.get("Retry-After") if response else None
-                delay = (
-                    float(retry_after)
-                    if retry_after and retry_after.isdigit()
-                    else (self.backoff_s * 2**attempt)
-                )
-                self._sleep(delay)
+                self._sleep(self._retry_delay(attempt, response))
         raise RuntimeError("unreachable: Wikidata retry loop exited without a result")
 
 
@@ -299,13 +333,27 @@ class WikidataCollector:
         self.conn.commit()
 
     def _upsert_film(self, binding: dict[str, Any], created_at: str) -> tuple[int, int]:
+        """Insert a film or fill missing descriptive fields on an existing row.
+
+        Release year and date are refreshed from Wikidata so corrected dates
+        and reduced precision can replace earlier values.
+        """
         qid = _qid(_value(binding, "movie"))
+        # P1258 values include the route prefix (for example, "m/title_slug").
         rt_slug = _value(binding, "rtId")
         title = _value(binding, "movieLabel")
         release_value = _value(binding, "releaseDate")
-        if not rt_slug or not title or not release_value:
+        release_precision_value = _value(binding, "releasePrecision")
+        if not rt_slug or not title or not release_value or not release_precision_value:
             raise ValueError(f"incomplete Wikidata film binding for {qid}")
-        release_date = release_value[:10]
+        date_match = re.match(r"\+?(\d{4})-(\d{2})-(\d{2})T", release_value)
+        if not date_match:
+            raise ValueError(f"invalid Wikidata release time for {qid}: {release_value!r}")
+        release_year, month, day = (int(part) for part in date_match.groups())
+        release_precision = int(release_precision_value)
+        release_date = (
+            f"{release_year:04d}-{month:02d}-{day:02d}" if release_precision >= 11 else None
+        )
         genres = _split_values(_value(binding, "genres"))
         distributors = _split_values(_value(binding, "distributors"))
         ratings = _split_values(_value(binding, "ratings"))
@@ -318,27 +366,27 @@ class WikidataCollector:
             (qid, rt_slug),
         ).fetchall()
         if len(rows) > 1:
-            raise ValueError(
+            raise FilmIdentifierConflict(
                 f"Wikidata QID {qid} and Rotten Tomatoes ID {rt_slug} match different films"
             )
         if rows:
             row = rows[0]
-            if row["wikidata_qid"] not in (None, qid) or row["rt_slug"] not in (None, rt_slug):
-                raise ValueError(f"conflicting identifiers for Wikidata film {qid}")
+            if row["wikidata_qid"] not in (None, qid):
+                raise FilmIdentifierConflict(f"conflicting identifiers for Wikidata film {qid}")
             film_id = row["film_id"]
             self.conn.execute(
                 """UPDATE films
                    SET title = COALESCE(title, ?),
-                       release_year = COALESCE(release_year, ?),
-                       release_date = COALESCE(release_date, ?),
+                       release_year = ?,
+                       release_date = ?,
                        mpaa_rating = COALESCE(mpaa_rating, ?),
-                       runtime_min = COALESCE(?, runtime_min),
-                       distributor = COALESCE(?, distributor),
+                       runtime_min = COALESCE(runtime_min, ?),
+                       distributor = COALESCE(distributor, ?),
                        wikidata_qid = ?, rt_slug = ?
                    WHERE film_id = ?""",
                 (
                     title,
-                    int(release_date[:4]),
+                    release_year,
                     release_date,
                     " | ".join(ratings) or None,
                     runtime,
@@ -356,7 +404,7 @@ class WikidataCollector:
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     title,
-                    int(release_date[:4]),
+                    release_year,
                     release_date,
                     " | ".join(ratings) or None,
                     runtime,
@@ -376,21 +424,47 @@ class WikidataCollector:
         )
         return film_id, self.conn.total_changes - changes_before_genres
 
-    def run_year(self, year: int) -> YearResult:
-        """Fetch and load the two query results for exactly one release year."""
+    def run_year(self, year: int, *, credits_only: bool = False) -> YearResult:
+        """Fetch metadata and credits, or retry credits for already loaded films."""
         _year_bounds(year)
-        film_bindings = self.client.query(films_query(year))
         now = utc_now_iso()
-        film_ids: dict[str, int] = {}
-        genres_added = 0
-        for binding in film_bindings:
-            qid = _qid(_value(binding, "movie"))
-            film_id, new_genres = self._upsert_film(binding, now)
-            genres_added += new_genres
-            film_ids[qid] = film_id
+        if credits_only:
+            film_ids = {
+                row["wikidata_qid"]: row["film_id"]
+                for row in self.conn.execute(
+                    """SELECT film_id, wikidata_qid FROM films
+                       WHERE release_year = ? AND wikidata_qid IS NOT NULL AND rt_slug IS NOT NULL
+                       ORDER BY wikidata_qid""",
+                    (year,),
+                )
+            }
+            genres_added = 0
+            skipped_conflicts = 0
+        else:
+            film_bindings = self.client.query(films_query(year))
+            film_ids = {}
+            genres_added = 0
+            skipped_conflicts = 0
+            ordered_bindings = sorted(film_bindings, key=lambda item: _qid(_value(item, "movie")))
+            for binding in ordered_bindings:
+                qid = _qid(_value(binding, "movie"))
+                try:
+                    film_id, new_genres = self._upsert_film(binding, now)
+                except FilmIdentifierConflict as exc:
+                    log.warning("year %d: skipping Wikidata film %s: %s", year, qid, exc)
+                    skipped_conflicts += 1
+                    continue
+                genres_added += new_genres
+                film_ids[qid] = film_id
+            self.conn.commit()
 
-        self.conn.commit()
-        log.info("year %d: loaded %d films; querying credits in batches", year, len(film_ids))
+        log.info(
+            "year %d: loaded %d films; skipped %d identifier conflicts; %s credits in batches",
+            year,
+            len(film_ids),
+            skipped_conflicts,
+            "retrying" if credits_only else "querying",
+        )
         people_ids: dict[str, int] = {}
         links_added = 0
         qids = sorted(film_ids)
@@ -438,6 +512,7 @@ class WikidataCollector:
             genres=genres_added,
             people=len(people_ids),
             film_people=links_added,
+            skipped_conflicts=skipped_conflicts,
         )
 
 
@@ -446,12 +521,13 @@ def backfill_year(
     db_path: str | Path | None = None,
     raw_dir: str | Path | None = None,
     *,
+    credits_only: bool = False,
     client_factory: Callable[..., WikidataClient] = WikidataClient,
 ) -> YearResult:
     db_path = Path(db_path or default_db_path())
     raw_dir = Path(raw_dir or default_raw_dir())
     with closing(get_connection(db_path)) as conn, client_factory(raw_dir) as client:
-        return WikidataCollector(conn, client).run_year(year)
+        return WikidataCollector(conn, client).run_year(year, credits_only=credits_only)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -462,6 +538,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--db", type=Path, help="database file (default: $RT_DB_PATH)")
     parser.add_argument("--raw-dir", type=Path, help="raw response folder (default: $RT_RAW_DIR)")
     parser.add_argument("--year", type=int, required=True, choices=range(2015, 2027))
+    parser.add_argument(
+        "--credits-only",
+        action="store_true",
+        help="skip the films query and load credits for matching films already in the database",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO,
@@ -471,10 +552,11 @@ def main(argv: list[str] | None = None) -> None:
     logging.Formatter.converter = time.gmtime
     logging.getLogger("httpx").setLevel(logging.WARNING)
     init_db(args.db)
-    result = backfill_year(args.year, args.db, args.raw_dir)
+    result = backfill_year(args.year, args.db, args.raw_dir, credits_only=args.credits_only)
     print(
         f"{result.year}: {result.films} films, {result.genres} new genres, "
-        f"{result.people} people, {result.film_people} new film-person links"
+        f"{result.people} people, {result.film_people} new film-person links, "
+        f"{result.skipped_conflicts} identifier conflicts skipped"
     )
 
 

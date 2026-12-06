@@ -15,11 +15,47 @@ Entry format:
 
 ---
 
+## 2026-12-05: Preserve existing descriptive film metadata
+- **What:** Makes film metadata merges consistently fill missing title, MPAA rating, runtime, and distributor fields without replacing existing non-null values. Release year/date remain refreshed from Wikidata so date and precision corrections are applied.
+- **Why:** The upsert previously used conflicting precedence for runtime/distributor versus title/rating, while release-date refresh is required to clear fabricated precision dates.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Standardize Rotten Tomatoes ID format
+- **What:** Documents and tests `films.rt_slug` as the complete Rotten Tomatoes route ID, including the `m/` prefix (for example, `m/the_uncondemned`). The Wikidata importer stores the P1258 value unchanged, and the future RT scraper must use the same format.
+- **Why:** Matching Wikidata records to Rotten Tomatoes data requires both collectors to store the same identifier representation.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `src/rt_forecast/db/schema.sql`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Include animated and anime films in Wikidata query
+- **What:** The film query now accepts direct types for film (`Q11424`), animated film (`Q202866`), anime film (`Q20650540`), and animated feature film (`Q29168811`) instead of requiring only `P31=film`. It remains an explicit type list rather than traversing all subclasses, avoiding broader TV-episode coverage.
+- **Why:** The direct film-only filter excluded animated and anime movies with Rotten Tomatoes IDs.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Update Wikidata query service and retry credits
+- **What:** Switches the Wikidata endpoint to `query-next.wikidata.org`, applies 30/60-second minimum backoff for 429 responses (while honoring a longer `Retry-After`), and adds `--credits-only` to retry director/writer imports from database films for the selected year.
+- **Why:** The legacy query service timed out during credits requests; long retries had been consuming the rate-limit budget, and rerunning a year repeated the successful films query.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Handle conflicting Wikidata film identifiers
+- **What:** Selects the lexicographically smallest Rotten Tomatoes ID, orders film results by QID, and logs/skips QID/RT ID conflicts per film instead of aborting the yearly import. A matching QID can replace a previously stored alternate RT ID when that ID is not claimed by another film. The command summary reports skipped conflicts.
+- **Why:** Multiple RT IDs on a Wikidata item made `SAMPLE` vary between reruns, while shared IDs or legacy random selections could abort and discard an entire year.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Correct Wikidata release-date precision
+- **What:** The film query reads date statement values and `wikibase:timePrecision`, selects the earliest release date worldwide across all years with no country preference, and filters by year only after choosing that date. Year-only and month-only dates keep `release_year` but store `release_date` as NULL; rerunning a year clears the old fabricated January 1 value.
+- **Why:** The prior query used the earliest publication date only within the requested year and treated Wikidata's year-precision `January 1` placeholder as a real date.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-02: Wikidata film metadata pull
 - **What:** Added `rt-backfill-wikidata --year YYYY`, with a per-year film query and batched director/writer queries scoped to those film QIDs. It saves gzipped raw responses and their SPARQL text, uses a descriptive User-Agent and paced/retried requests, commits completed film/credit batches so runs can resume, and loads film metadata, genres, people, and role links into SQLite. Added `films.release_date` with an upgrade migration.
 - **Why:** Collect Wikidata film metadata a year at a time without overloading WDQS or confusing a general release date with the project's wide-release date.
 - **Files:** `src/rt_forecast/collectors/wikidata.py`, `src/rt_forecast/db/schema.sql`, `src/rt_forecast/db/db.py`, `tests/test_wikidata.py`, `pyproject.toml`, `README.md`.
-- **Where:** working tree. By: Claude, requested by Chris.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
 
 ## 2026-11-29: Evaluation and market baseline (task #19)
 - **What:** `src/rt_forecast/evaluation.py`: Brier score, log loss, a calibration table, and a bootstrap confidence interval that resamples whole films. `src/rt_forecast/models/market_baseline.py` and `uv run rt-market-baseline [--split train|dev]` score Kalshi's own price as a forecast at 7 days, 3 days and 24 hours before each market's scheduled settlement. First result on the 20 dev films: Brier 0.131 at 7 days, 0.028 at 3 days, 0.013 at 24 hours (train's 58 films: 0.098 / 0.034 / 0.011). On "contested" markets (price between 5% and 95%), Brier is 0.204 / 0.137 / 0.111. `--plot [PATH]` saves a calibration plot (reliability diagram, one line per horizon, dot size = forecasts in the bin) to `data/reports/market_calibration_<split>.png` by default, via `plot_calibration()` in `evaluation.py`. Added `numpy` (it was only there through pandas) and `matplotlib` as direct dependencies. `splits.py` gains `walk_forward_folds(conn, n_folds=4, min_train=20)`: time-ordered rounds over train + dev films, each learning only from earlier films and checking the next block (on real data: 4 rounds of 13 to 16 films, Apr 20 to Oct 12); `film_dates()` is split out of `event_splits()` so both share one rule for a film's date.
