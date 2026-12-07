@@ -133,17 +133,45 @@ def bootstrap_ci(
     A fixed seed makes the interval the same on every run.
     """
     p, y = _as_arrays(p, y)
+    scores = [
+        metric(p[rows], y[rows]) for rows in _film_resamples(groups, len(p), n_resamples, seed)
+    ]
+    return _interval(scores, level)
+
+
+def bootstrap_diff_ci(
+    metric, p_a, p_b, y, groups, n_resamples: int = 2000, level: float = 0.90, seed: int = 0
+) -> tuple[float, float]:
+    """Confidence interval for metric(p_a, y) - metric(p_b, y), resampling whole films.
+
+    Paired: each resample scores both forecasters on the SAME drawn films. Hard
+    films are hard for everyone, so pairing cancels that shared luck, and the
+    interval for the difference is much narrower than two separate intervals
+    would suggest. If the interval is entirely below 0, forecaster A is better.
+    """
+    p_a, y = _as_arrays(p_a, y)
+    p_b, _ = _as_arrays(p_b, y)
+    scores = [
+        metric(p_a[rows], y[rows]) - metric(p_b[rows], y[rows])
+        for rows in _film_resamples(groups, len(y), n_resamples, seed)
+    ]
+    return _interval(scores, level)
+
+
+def _film_resamples(groups, n_forecasts: int, n_resamples: int, seed: int):
+    """Yield n_resamples arrays of row indices, each built from films drawn with replacement."""
     groups = np.asarray(groups)
-    if groups.shape != p.shape:
+    if groups.shape != (n_forecasts,):
         raise ValueError("groups must have one entry per forecast")
     films = np.unique(groups)
     members = [np.flatnonzero(groups == f) for f in films]
     rng = np.random.default_rng(seed)
-    scores = np.empty(n_resamples)
-    for i in range(n_resamples):
+    for _ in range(n_resamples):
         drawn = rng.integers(0, len(films), size=len(films))
-        rows = np.concatenate([members[d] for d in drawn])
-        scores[i] = metric(p[rows], y[rows])
+        yield np.concatenate([members[d] for d in drawn])
+
+
+def _interval(scores, level: float) -> tuple[float, float]:
     tail = (1 - level) / 2
-    lo, hi = np.quantile(scores, [tail, 1 - tail])
+    lo, hi = np.quantile(np.asarray(scores), [tail, 1 - tail])
     return float(lo), float(hi)
