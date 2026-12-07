@@ -16,7 +16,7 @@ Entry format:
 ---
 
 ## 2026-12-06: GitHub Actions CI (task #31, CI half)
-- **What:** `.github/workflows/ci.yml` runs `uv sync --frozen`, `uv run ruff check` and `uv run pytest` on every pull request and every push to `main` (ubuntu-latest, Python 3.11, `astral-sh/setup-uv` with its cache). A newer push to the same PR cancels the older run.
+- **What:** `.github/workflows/ci.yml` runs `uv sync --frozen`, `uv run ruff check` and `uv run pytest` on every pull request and every push to `main` (ubuntu-latest, Python 3.11, `astral-sh/setup-uv@v10.4.2` with its cache; setup-uv publishes no `v10` shortcut tag, so the exact release is pinned). A newer push to the same PR cancels the older run.
 - **Why:** Every change goes through a PR, so each one should show lint and test results before review. Checked first that the suite needs no network or real database: all 112 tests passed locally with sockets blocked and no `.env` or `data/` (HTTP is mocked, databases are in `tmp_path`), so nothing had to be skipped. `--frozen` installs what `uv.lock` pins, the same as the server. Read-only `contents` permission, no secrets. The server-deploy half of #31 is left for Skyler (needs his SSH key).
 - **Files:** `.github/workflows/ci.yml`.
 - **Where:** `ci/v1` (task #31). By: Claude, requested by Skyler.
