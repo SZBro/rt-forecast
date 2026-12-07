@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up items shaped like the /Film reviews feed (no real article text). -->
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel>
+  <title>Reviews - Test Feed</title>
+  <link>https://www.slashfilm.example/</link>
+  <description>test</description>
+  <item>
+    <title>Violent Night 2 Review: A Test Headline About Santa</title>
+    <link>https://www.slashfilm.example/1001/violent-night-2-review/?utm_source=rss&amp;utm_medium=feed</link>
+    <guid isPermaLink="true">https://www.slashfilm.example/1001/violent-night-2-review/</guid>
+    <author>staff@slashfilm.example (Test Critic)</author>
+    <category>Movie News</category>
+    <category>Movie Reviews</category>
+    <pubDate>Thu, 03 Dec 2026 07:16:04 -0500</pubDate>
+    <description><![CDATA[<p>A short &amp; made-up <b>summary</b> of the review.</p>]]></description>
+    <content:encoded><![CDATA[<p>Full article text would be here.</p>]]></content:encoded>
+  </item>
+  <item>
+    <title>Focker In-Law Review: Test Headline</title>
+    <link>https://www.slashfilm.example/1002/focker-in-law-review/</link>
+    <guid>https://www.slashfilm.example/1002/focker-in-law-review/</guid>
+    <author>staff@slashfilm.example (Second Critic)</author>
+    <category>Movie Reviews</category>
+    <pubDate>Mon, 23 Nov 2026 13:09:02 +0000</pubDate>
+    <description>Summary two.</description>
+  </item>
+  <item>
+    <title>Some Show Season 2 Review: Test Headline</title>
+    <link>https://www.slashfilm.example/1003/some-show-season-2-review/</link>
+    <author>staff@slashfilm.example (Third Critic)</author>
+    <category>TV News</category>
+    <category>TV Reviews</category>
+    <pubDate>Thu, 26 Nov 2026 08:00:00 +0000</pubDate>
+    <description>A TV review.</description>
+  </item>
+  <item>
+    <title>Dune: Part Three Review: Test Headline</title>
+    <link>https://www.slashfilm.example/1004/dune-part-three-review/</link>
+    <author>staff@slashfilm.example (Fourth Critic)</author>
+    <category>Movie Reviews</category>
+    <pubDate>Tue, 15 Dec 2026 12:00:00 +0000</pubDate>
+    <description>Summary four.</description>
+  </item>
+  <item>
+    <title>An item with no link is skipped</title>
+    <pubDate>Tue, 01 Dec 2026 12:00:00 +0000</pubDate>
+  </item>
+</channel>
+</rss>
