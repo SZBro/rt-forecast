@@ -41,6 +41,7 @@ import math
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 
@@ -50,6 +51,8 @@ ROUNDING_RULES = ("floor", "nearest")
 
 # Enough for a Monte Carlo standard error below 0.0036 on any probability.
 DEFAULT_SIMS = 20_000
+
+_STD_NORMAL = NormalDist()  # Normal(0, 1), for inverse-CDF sampling
 
 
 @dataclass(frozen=True)
@@ -170,6 +173,10 @@ def simulate_scores(
     drift: DriftCorrection = no_drift,
 ) -> np.ndarray:
     """n_sims draws of the final (rounded) Tomatometer at settlement."""
+    # 0 simulations would make every probability 0/0 = NaN downstream, and a
+    # float like 2e4 hides a typo; better to fail loudly here.
+    if isinstance(n_sims, bool) or not isinstance(n_sims, int | np.integer) or n_sims < 1:
+        raise ValueError(f"n_sims must be a positive integer, got {n_sims!r}")
     a, b = posterior(prior, counts, as_of)
     a, b = drift(a, b, counts.total, as_of)
     rng = np.random.default_rng(seed)
@@ -233,17 +240,45 @@ def exact_prob_above(
 def _draw_n_final(prior: Prior, n_so_far: int, n_sims: int, rng) -> np.ndarray:
     """Review count at settlement, one per simulation.
 
-    Known N: the same every time. Uncertain N: lognormal with the prior's mean
-    and sd (counts are positive and right-skewed: a few big films get far more
-    reviews). Never fewer than the reviews already counted.
+    Uncertain N: lognormal with the prior's mean and sd (counts are positive and
+    right-skewed: a few big films get far more reviews), *conditioned on* N
+    being more than the reviews already counted. Before settlement reviews keep
+    arriving, so "N > n_so_far" is what we know; just raising low draws up to
+    n_so_far (the old approach) piled most simulations onto "no more reviews"
+    once the count passed the prior's mean, and made the forecast overconfident.
+    Conditioning asks the right question instead: given 140 reviews are already
+    in, how many will there be in total? Sampling: the continuous count X is
+    drawn above n_so_far + 0.5 and rounded, so N >= n_so_far + 1 (and >= 1).
+
+    Known N (n_final_sd == 0) means the caller asserts the final count, so it is
+    used as given; if more reviews than that are already in, the count so far is
+    taken as final. Live forecasts should use an uncertain N.
     """
     if prior.n_final_sd == 0:
-        n = np.full(n_sims, round(prior.n_final))
-    else:
-        sigma2 = math.log(1 + (prior.n_final_sd / prior.n_final) ** 2)
-        mu = math.log(prior.n_final) - sigma2 / 2
-        n = np.rint(rng.lognormal(mu, math.sqrt(sigma2), size=n_sims))
-    return np.maximum(n.astype(np.int64), max(n_so_far, 1))
+        return np.full(n_sims, max(round(prior.n_final), n_so_far, 1), dtype=np.int64)
+    sigma = math.sqrt(math.log(1 + (prior.n_final_sd / prior.n_final) ** 2))
+    mu = math.log(prior.n_final) - sigma**2 / 2
+    x = _lognormal_above(mu, sigma, n_so_far + 0.5, n_sims, rng)
+    return np.maximum(np.rint(x).astype(np.int64), n_so_far + 1)
+
+
+def _lognormal_above(mu: float, sigma: float, lower: float, size: int, rng) -> np.ndarray:
+    """Lognormal(mu, sigma) draws conditioned on X > lower (inverse-CDF sampling).
+
+    ln X is Normal(mu, sigma), so X > lower means Z = (ln X - mu) / sigma > z0.
+    The chance of that is tail = P(Z > z0). Draw u uniformly in (0, tail] and
+    take the Z whose upper-tail probability is u: Z = -Phi^-1(u). erfc keeps
+    `tail` accurate even far out where 1 - Phi(z0) would round to 0. stdlib
+    statistics.NormalDist supplies Phi^-1, so no scipy is needed.
+    """
+    z0 = (math.log(lower) - mu) / sigma
+    tail = 0.5 * math.erfc(z0 / math.sqrt(2))
+    if tail < 1e-300:  # lower is absurdly far out: every draw sits just above it
+        return np.full(size, lower)
+    u = tail * (1 - rng.random(size))  # in (0, tail]
+    u = np.minimum(u, np.nextafter(1.0, 0.0))  # inv_cdf needs u < 1
+    z = -np.array([_STD_NORMAL.inv_cdf(v) for v in u])
+    return np.maximum(np.exp(mu + sigma * z), lower)
 
 
 def _beta_binomial_pmf(k: int, m: int, a: float, b: float) -> float:

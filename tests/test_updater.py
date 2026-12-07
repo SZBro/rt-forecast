@@ -176,7 +176,36 @@ def test_uncertain_n_has_the_right_mean_and_floor():
     assert n.mean() == pytest.approx(150, rel=0.02)
     assert n.std() == pytest.approx(50, rel=0.05)
     n = _draw_n_final(prior(n_final=150, n_final_sd=50), 140, 100_000, rng)
-    assert n.min() == 140
+    assert n.min() == 141  # at least one more review is always to come
+
+
+def test_n_is_conditioned_not_clipped():
+    # Truncated lognormal = plain lognormal draws with the ones <= 120 thrown
+    # away (rejection sampling, slow but obviously right). Means should agree.
+    pr = prior(n_final=100, n_final_sd=30)
+    rng = np.random.default_rng(1)
+    n = _draw_n_final(pr, 120, 100_000, rng)
+    sigma = np.sqrt(np.log(1 + 0.3**2))
+    plain = np.rint(rng.lognormal(np.log(100) - sigma**2 / 2, sigma, 2_000_000))
+    kept = plain[plain > 120]
+    assert n.mean() == pytest.approx(kept.mean(), rel=0.01)
+
+
+def test_count_past_expected_n_still_leaves_reviews_to_come():
+    # Review found in PR #28: once reviews passed n_final, clipping put most
+    # simulations on "no more reviews", so P(> 73) went to 0.98 at 140 reviews.
+    pr = prior(p=0.7, strength=20, n_final=100, n_final_sd=30)
+    rng = np.random.default_rng(0)
+    remaining = _draw_n_final(pr, 140, 20_000, rng) - 140
+    assert remaining.min() >= 1
+    assert remaining.mean() > 10
+    p = prob_above(pr, counts(105, 35), [73], T1)[73]  # 75% Fresh, score 75 now
+    assert 0.6 < p < 0.9
+
+
+def test_far_tail_count_does_not_crash():
+    n = _draw_n_final(prior(n_final=100, n_final_sd=10), 5_000, 1_000, np.random.default_rng(0))
+    assert n.min() >= 5_001
 
 
 def test_exact_needs_known_n():
@@ -199,6 +228,13 @@ def test_drift_hook_is_used():
     drifted = prob_above(pr, c, [70], T1, drift=harsh_later_reviews)[70]
     assert seen == [(pytest.approx(56), pytest.approx(14), 50, T1)]
     assert drifted < plain
+
+
+@pytest.mark.parametrize("n_sims", [0, -5, 2.5, 20_000.0, True, None])
+def test_rejects_bad_n_sims(n_sims):
+    # Chris's review on PR #28: n_sims=0 used to return NaN instead of raising.
+    with pytest.raises(ValueError, match="n_sims"):
+        prob_above(prior(), counts(5, 5), [50], T1, n_sims=n_sims)
 
 
 def test_scores_stay_in_range():
