@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-07: Select one earliest Wikidata release date per film
+- **What:** Replaces the release-date `FILTER NOT EXISTS` with a grouped `MIN` date query and selects the highest precision for that earliest date. Aggregates labels with English preferred and `mul` as fallback; the importer also deterministically keeps the earliest row and warns if the endpoint returns duplicate rows. Uses a distinct input variable for the precision aggregate, as required by WDQS.
+- **Why:** `query-next.wikidata.org` returned multiple release-date rows despite the anti-join, allowing the last row processed to overwrite a film's earliest date and include later-year releases. The exact-English label filter also excluded Inside Out, whose Wikidata label is tagged `mul`; a live run exposed an aggregate alias collision that mocked tests had missed.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-05: Preserve existing descriptive film metadata
 - **What:** Makes film metadata merges consistently fill missing title, MPAA rating, runtime, and distributor fields without replacing existing non-null values. Release year/date remain refreshed from Wikidata so date and precision corrections are applied.
 - **Why:** The upsert previously used conflicting precedence for runtime/distributor versus title/rating, while release-date refresh is required to clear fabricated precision dates.

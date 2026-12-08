@@ -100,7 +100,9 @@ def films_query(year: int) -> str:
     _year_bounds(year)
     film_types = " ".join(f"wd:{qid}" for qid in FILM_TYPE_QIDS)
     return f"""
-SELECT ?movie ?movieLabel (MIN(?rtIdValue) AS ?rtId)
+SELECT ?movie
+       (MIN(COALESCE(?englishMovieLabel, ?multilingualMovieLabel)) AS ?movieLabel)
+       (MIN(?rtIdValue) AS ?rtId)
        ?releaseDate ?releasePrecision
        (GROUP_CONCAT(DISTINCT ?genreLabel; separator="|") AS ?genres)
        (GROUP_CONCAT(DISTINCT ?distributorLabel; separator="|") AS ?distributors)
@@ -110,27 +112,32 @@ WHERE {{
   VALUES ?filmType {{ {film_types} }}
   ?movie wdt:P31 ?filmType;
          wdt:P1258 ?rtIdValue.
-  ?movie rdfs:label ?movieLabel.
-  FILTER(LANG(?movieLabel) = "en")
+  OPTIONAL {{
+    ?movie rdfs:label ?englishMovieLabel.
+    FILTER(LANG(?englishMovieLabel) = "en")
+  }}
+  OPTIONAL {{
+    ?movie rdfs:label ?multilingualMovieLabel.
+    FILTER(LANG(?multilingualMovieLabel) = "mul")
+  }}
+  FILTER(BOUND(?englishMovieLabel) || BOUND(?multilingualMovieLabel))
 
   {{
-    SELECT ?movie ?releaseDate ?releasePrecision WHERE {{
+    SELECT ?movie ?releaseDate (MAX(?candidatePrecision) AS ?releasePrecision) WHERE {{
+      {{
+        SELECT ?movie (MIN(?candidateDate) AS ?releaseDate) WHERE {{
+          ?movie p:P577 ?candidateStatement.
+          ?candidateStatement psv:P577 ?candidateDateValue.
+          ?candidateDateValue wikibase:timeValue ?candidateDate.
+        }}
+        GROUP BY ?movie
+      }}
       ?movie p:P577 ?dateStatement.
       ?dateStatement psv:P577 ?dateValue.
       ?dateValue wikibase:timeValue ?releaseDate;
-                 wikibase:timePrecision ?releasePrecision.
-
-      FILTER NOT EXISTS {{
-        ?movie p:P577 ?betterStatement.
-        ?betterStatement psv:P577 ?betterDateValue.
-        ?betterDateValue wikibase:timeValue ?betterDate;
-                         wikibase:timePrecision ?betterPrecision.
-        FILTER(
-          ?betterDate < ?releaseDate ||
-          (?betterDate = ?releaseDate && ?betterPrecision > ?releasePrecision)
-        )
-      }}
+                 wikibase:timePrecision ?candidatePrecision.
     }}
+    GROUP BY ?movie ?releaseDate
   }}
   FILTER(YEAR(?releaseDate) = {year})
 
@@ -151,7 +158,7 @@ WHERE {{
     FILTER(LANG(?ratingLabel) = "en")
   }}
 }}
-GROUP BY ?movie ?movieLabel ?releaseDate ?releasePrecision
+GROUP BY ?movie ?releaseDate ?releasePrecision
 ORDER BY ?movie
 """.strip()
 
@@ -445,8 +452,28 @@ class WikidataCollector:
             film_ids = {}
             genres_added = 0
             skipped_conflicts = 0
-            ordered_bindings = sorted(film_bindings, key=lambda item: _qid(_value(item, "movie")))
+            ordered_bindings = sorted(
+                film_bindings,
+                key=lambda item: (
+                    _qid(_value(item, "movie")),
+                    _value(item, "releaseDate") or "",
+                    -int(_value(item, "releasePrecision") or "0"),
+                ),
+            )
+            unique_bindings = []
+            seen_qids = set()
             for binding in ordered_bindings:
+                qid = _qid(_value(binding, "movie"))
+                if qid in seen_qids:
+                    log.warning(
+                        "year %d: duplicate Wikidata film row for %s; keeping earliest date",
+                        year,
+                        qid,
+                    )
+                    continue
+                seen_qids.add(qid)
+                unique_bindings.append(binding)
+            for binding in unique_bindings:
                 qid = _qid(_value(binding, "movie"))
                 try:
                     film_id, new_genres = self._upsert_film(binding, now)
