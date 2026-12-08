@@ -85,6 +85,13 @@ Adding a package: `uv add <name>` (or `uv add --dev <name>` for dev tools), then
 
 Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tests in `tests/`. Data is written to `data/` (not committed).
 
+After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch each event's
+clean Kalshi subtitle and save it with its event ticker in `kalshi_events`.
+Kalshi does not include release dates in event metadata, so `release_date` is
+inferred as the Friday three days before the scheduled Monday settlement; the
+method is recorded in the table, and unusual titles or settlement dates are
+listed for review. Use `--event KXRT-RES` to process one event.
+
 ## Roadmap
 
 | Week | Dates | Focus |
