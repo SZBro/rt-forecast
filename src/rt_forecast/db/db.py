@@ -81,6 +81,21 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("markets", "settlement_value", "REAL CHECK (settlement_value BETWEEN 0 AND 100)"),
 ]
 
+COLUMN_RENAMES: list[tuple[str, str, str]] = [
+    ("films", "wide_release_date", "original_release_date"),
+]
+
+
+def _rename_columns(conn: sqlite3.Connection) -> None:
+    for table, old_column, new_column in COLUMN_RENAMES:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if old_column in existing and new_column in existing:
+            raise RuntimeError(
+                f"Cannot rename {table}.{old_column}: {table}.{new_column} already exists"
+            )
+        if old_column in existing:
+            conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old_column} TO {new_column}")
+
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
     for table, column, definition in MIGRATIONS:
@@ -100,6 +115,7 @@ def init_db(db_path: str | Path | None = None) -> Path:
     schema = resources.files("rt_forecast.db").joinpath("schema.sql").read_text("utf-8")
     with closing(get_connection(path)) as conn:
         conn.executescript(schema)
+        _rename_columns(conn)
         _add_missing_columns(conn)
     return path
 

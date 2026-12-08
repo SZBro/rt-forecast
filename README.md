@@ -54,6 +54,9 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 | Rotten Tomatoes pages | Recent reviews and live scores |
 | Critic outlet RSS feeds | Full review text, often before Rotten Tomatoes adds it |
 
+Kaggle's `production_company` field is not a distributor and is not used to populate `films.distributor`.
+Its `original_release_date` is stored as `films.original_release_date`; the schema does not infer a separate wide-release date from it. Wikidata's separate `release_date` is retained independently.
+
 Data files are not committed to this repo. The collectors rebuild them.
 
 ## Tech stack

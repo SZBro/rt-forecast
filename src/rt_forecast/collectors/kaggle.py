@@ -6,6 +6,7 @@ import argparse
 import csv
 import gzip
 import hashlib
+import shutil
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
@@ -67,9 +68,18 @@ def _gzip_csv(source: Path, raw_dir: Path) -> tuple[str, str, int]:
     destination = raw_dir / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     with source.open("rb") as src, gzip.open(destination, "wb", compresslevel=9) as dst:
-        dst.write(src.read())
-    compressed = destination.read_bytes()
-    return relative, hashlib.sha256(compressed).hexdigest(), len(compressed)
+        shutil.copyfileobj(src, dst)
+
+    digest = hashlib.sha256()
+    byte_size = 0
+    with destination.open("rb") as compressed:
+        while True:
+            chunk = compressed.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            byte_size += len(chunk)
+    return relative, digest.hexdigest(), byte_size
 
 
 def _record_raw(
@@ -109,7 +119,12 @@ def import_kaggle_dataset(
     db_path: str | Path,
     raw_dir: str | Path | None = None,
 ) -> dict[str, int]:
-    """Load films, genres and reviews without overwriting existing rows."""
+    """Load Kaggle films and reviews without overwriting existing rows.
+
+    Kaggle review ``first_seen_at`` records import time, not historical
+    availability. Filter Kaggle reviews by ``published_date`` for ``as_of``
+    queries.
+    """
     init_db(db_path)
     raw_root = Path(raw_dir) if raw_dir is not None else default_raw_dir()
     now = to_utc_iso(datetime.now(UTC))
@@ -133,24 +148,23 @@ def import_kaggle_dataset(
                 title = (row.get("movie_title") or "").strip()
                 if not slug or not title:
                     continue
-                release_date = normalize_date(row.get("original_release_date"))
+                original_release_date = normalize_date(row.get("original_release_date"))
                 try:
                     runtime = int(row["runtime"]) if row.get("runtime") else None
                 except (TypeError, ValueError):
                     runtime = None
                 cur = conn.execute(
                     """INSERT INTO films
-                           (title, release_year, wide_release_date, mpaa_rating, runtime_min,
-                            distributor, rt_slug, kaggle_id, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           (title, release_year, original_release_date, mpaa_rating, runtime_min,
+                            rt_slug, kaggle_id, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(kaggle_id) DO NOTHING""",
                     (
                         title,
                         _release_year(row.get("original_release_date")),
-                        release_date,
+                        original_release_date,
                         (row.get("content_rating") or "").strip() or None,
                         runtime,
-                        (row.get("production_company") or "").strip() or None,
                         slug,
                         slug,
                         now,
@@ -212,10 +226,7 @@ def import_kaggle_dataset(
                 if used_review_keys[key] > 1:
                     critic = f"{critic} [Kaggle row {row_number}]"
 
-                try:
-                    top_critic = 1 if (row.get("top_critic") or "").strip().lower() == "true" else 0
-                except AttributeError:
-                    top_critic = 0
+                top_critic = 1 if (row.get("top_critic") or "").strip().lower() == "true" else 0
 
                 cur = conn.execute(
                     """INSERT INTO reviews
@@ -289,6 +300,10 @@ def main(argv: list[str] | None = None) -> None:
         "Kaggle import complete: "
         f"{result['kaggle_movies']} films and {result['kaggle_reviews']} Kaggle reviews in DB "
         f"(CSV: {result['csv_movies']} films, {result['csv_reviews']} reviews)."
+    )
+    print(
+        f"Created {result['inserted_stub_movies']} placeholder films with "
+        "title 'Unknown Kaggle title'."
     )
 
 

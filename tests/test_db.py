@@ -46,6 +46,29 @@ def test_init_db_is_safe_to_run_twice(tmp_path):
         assert table_names(c) == EXPECTED_TABLES
 
 
+def test_init_db_renames_legacy_wide_release_date(tmp_path):
+    path = tmp_path / "rt.db"
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        conn.execute(
+            "INSERT INTO films (title, original_release_date, created_at) "
+            "VALUES (?, ?, ?)",
+            ("Test Film", "2020-05-01", "2026-11-24T15:00:00Z"),
+        )
+        conn.execute(
+            "ALTER TABLE films RENAME COLUMN original_release_date TO wide_release_date"
+        )
+        conn.commit()
+
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(films)")}
+        film = conn.execute("SELECT original_release_date FROM films").fetchone()
+        assert "original_release_date" in columns
+        assert "wide_release_date" not in columns
+        assert film["original_release_date"] == "2020-05-01"
+
+
 def test_bad_timestamp_format_is_rejected(conn):
     # '+00:00' is what datetime.isoformat() gives; the schema only takes 'Z'.
     with pytest.raises(sqlite3.IntegrityError):

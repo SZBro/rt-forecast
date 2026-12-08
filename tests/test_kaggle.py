@@ -1,7 +1,11 @@
 import csv
+import gzip
+import hashlib
 
 from rt_forecast.collectors.kaggle import (
+    _gzip_csv,
     import_kaggle_dataset,
+    main,
     normalize_label,
 )
 from rt_forecast.db.db import get_connection
@@ -97,6 +101,19 @@ def test_normalize_label():
     assert normalize_label("Rotten") == "rotten"
 
 
+def test_gzip_csv_streams_and_returns_compressed_digest(tmp_path):
+    source = tmp_path / "input.csv"
+    raw_dir = tmp_path / "raw"
+    source.write_bytes(b"header\nvalue\n")
+
+    relative, digest, byte_size = _gzip_csv(source, raw_dir)
+    compressed = (raw_dir / relative).read_bytes()
+
+    assert gzip.decompress(compressed) == source.read_bytes()
+    assert digest == hashlib.sha256(compressed).hexdigest()
+    assert byte_size == len(compressed)
+
+
 def test_kaggle_import_maps_fields_and_preserves_duplicate_keys(tmp_path):
     movies_csv = tmp_path / "movies.csv"
     reviews_csv = tmp_path / "reviews.csv"
@@ -114,11 +131,12 @@ def test_kaggle_import_maps_fields_and_preserves_duplicate_keys(tmp_path):
 
     with get_connection(db_path) as conn:
         film = conn.execute(
-            "SELECT title, release_year, wide_release_date, kaggle_id FROM films"
+            "SELECT title, release_year, original_release_date, distributor, kaggle_id FROM films"
         ).fetchone()
         assert film["title"] == "Test Film"
         assert film["release_year"] == 2020
-        assert film["wide_release_date"] == "2020-05-01"
+        assert film["original_release_date"] == "2020-05-01"
+        assert film["distributor"] is None
         assert film["kaggle_id"] == "m/test-film"
 
         reviews = conn.execute(
@@ -135,3 +153,44 @@ def test_kaggle_import_maps_fields_and_preserves_duplicate_keys(tmp_path):
         ).fetchone()[0]
         fresh_percentage = round(100 * fresh_count / len(reviews))
         assert fresh_percentage == 67
+
+
+def test_main_reports_created_unknown_title_placeholders(tmp_path, monkeypatch, capsys):
+    movies_csv = tmp_path / "movies.csv"
+    reviews_csv = tmp_path / "reviews.csv"
+    db_path = tmp_path / "rt.db"
+    raw_dir = tmp_path / "raw"
+    write_movies(movies_csv)
+    write_reviews(reviews_csv)
+    with reviews_csv.open("a", encoding="utf-8", newline="") as dst:
+        csv.writer(dst).writerow(
+            [
+                "m/unknown-film",
+                "Unknown Critic",
+                "False",
+                "Example News",
+                "Fresh",
+                "4/5",
+                "2020-04-23",
+                "Another review.",
+            ]
+        )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "rt-import-kaggle",
+            "--movies",
+            str(movies_csv),
+            "--reviews",
+            str(reviews_csv),
+            "--db",
+            str(db_path),
+            "--raw-dir",
+            str(raw_dir),
+        ],
+    )
+
+    main()
+
+    output = capsys.readouterr().out
+    assert "Created 1 placeholder films with title 'Unknown Kaggle title'." in output
