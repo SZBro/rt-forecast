@@ -52,13 +52,15 @@ CREATE TABLE IF NOT EXISTS films (
     film_id           INTEGER PRIMARY KEY,
     title             TEXT NOT NULL,
     release_year      INTEGER,
+    release_date      TEXT
+                      CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     wide_release_date TEXT
                       CHECK (wide_release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     mpaa_rating       TEXT,
     runtime_min       INTEGER,
     distributor       TEXT,
     wikidata_qid      TEXT UNIQUE,
-    rt_slug           TEXT UNIQUE,
+    rt_slug           TEXT UNIQUE, -- full Rotten Tomatoes path ID, e.g. 'm/title_slug'
     kaggle_id         TEXT UNIQUE,
     created_at        TEXT NOT NULL
                       CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
