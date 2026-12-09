@@ -125,6 +125,21 @@ and distributor) are preserved; Wikidata fills only missing values. The chosen
 release year/date are refreshed on every import so precision corrections take
 effect.
 
+## Dashboard
+
+A Streamlit page with four views: an overview with the headline result, each
+film's Kalshi price next to our forecast with simulated trades, a backtest run's
+running P&L and Brier by horizon, and a reliability curve (raw vs calibrated).
+
+```bash
+uv run rt-dashboard                  # data/rt.db (or $RT_DB_PATH), opens at localhost:8501
+uv run rt-dashboard --db other.db --port 8600
+```
+
+It opens the database read-only and shows times in Pacific. Test-split films
+and runs stay hidden unless you pass `--show-test`, because the test set is
+scored once, at the end.
+
 ## Roadmap
 
 | Week | Dates | Focus |
