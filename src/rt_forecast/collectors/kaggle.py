@@ -6,8 +6,9 @@ import argparse
 import csv
 import gzip
 import hashlib
+import os
 import shutil
-from collections import Counter
+import tempfile
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,19 +68,46 @@ def _gzip_csv(source: Path, raw_dir: Path) -> tuple[str, str, int]:
     relative = f"kaggle/{source.name}.gz"
     destination = raw_dir / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with source.open("rb") as src, gzip.open(destination, "wb", compresslevel=9) as dst:
-        shutil.copyfileobj(src, dst)
+    temporary_file = tempfile.NamedTemporaryFile(dir=destination.parent, delete=False)
+    temporary = Path(temporary_file.name)
+    temporary_file.close()
+    try:
+        with temporary.open("wb") as compressed:
+            with (
+                source.open("rb") as src,
+                gzip.GzipFile(
+                    filename="", fileobj=compressed, mode="wb", compresslevel=9, mtime=0
+                ) as dst,
+            ):
+                shutil.copyfileobj(src, dst)
 
-    digest = hashlib.sha256()
-    byte_size = 0
-    with destination.open("rb") as compressed:
-        while True:
-            chunk = compressed.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-            byte_size += len(chunk)
-    return relative, digest.hexdigest(), byte_size
+        digest = hashlib.sha256()
+        byte_size = 0
+        with temporary.open("rb") as generated:
+            while True:
+                chunk = generated.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                byte_size += len(chunk)
+        sha256 = digest.hexdigest()
+
+        if destination.exists():
+            existing_digest = hashlib.sha256()
+            with destination.open("rb") as existing:
+                while True:
+                    chunk = existing.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    existing_digest.update(chunk)
+            if existing_digest.hexdigest() != sha256:
+                os.replace(temporary, destination)
+        else:
+            os.replace(temporary, destination)
+        return relative, sha256, byte_size
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def _record_raw(
@@ -108,6 +136,21 @@ def _release_year(value: str | None) -> int | None:
     return int(date[:4]) if date else None
 
 
+def _find_kaggle_film_id(conn, slug: str) -> int | None:
+    row = conn.execute(
+        """SELECT film_id, kaggle_id FROM films
+           WHERE kaggle_id = ? OR rt_slug = ?
+           ORDER BY kaggle_id = ? DESC
+           LIMIT 1""",
+        (slug, slug, slug),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["kaggle_id"] is None:
+        conn.execute("UPDATE films SET kaggle_id = ? WHERE film_id = ?", (slug, row["film_id"]))
+    return row["film_id"]
+
+
 def _csv_row_count(path: Path) -> int:
     with path.open("r", encoding="utf-8-sig", newline="") as src:
         return sum(1 for _ in csv.DictReader(src))
@@ -132,6 +175,7 @@ def import_kaggle_dataset(
     review_count = _csv_row_count(reviews_csv)
     inserted_movies = 0
     inserted_reviews = 0
+    skipped_duplicate_reviews = 0
     inserted_genres = 0
     inserted_stub_movies = 0
 
@@ -153,30 +197,32 @@ def import_kaggle_dataset(
                     runtime = int(row["runtime"]) if row.get("runtime") else None
                 except (TypeError, ValueError):
                     runtime = None
-                cur = conn.execute(
-                    """INSERT INTO films
-                           (title, release_year, original_release_date, mpaa_rating, runtime_min,
-                            rt_slug, kaggle_id, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                       ON CONFLICT(kaggle_id) DO NOTHING""",
-                    (
-                        title,
-                        _release_year(row.get("original_release_date")),
-                        original_release_date,
-                        (row.get("content_rating") or "").strip() or None,
-                        runtime,
-                        slug,
-                        slug,
-                        now,
-                    ),
-                )
-                inserted_movies += cur.rowcount
-                film_id_row = conn.execute(
-                    "SELECT film_id FROM films WHERE kaggle_id = ?", (slug,)
-                ).fetchone()
-                if film_id_row is None:
-                    continue
-                film_id = film_id_row["film_id"]
+                film_id = _find_kaggle_film_id(conn, slug)
+                if film_id is None:
+                    cur = conn.execute(
+                        """INSERT INTO films
+                               (title, release_year, release_date,
+                                mpaa_rating, runtime_min, rt_slug, kaggle_id, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            title,
+                            _release_year(row.get("original_release_date")),
+                            original_release_date,
+                            (row.get("content_rating") or "").strip() or None,
+                            runtime,
+                            slug,
+                            slug,
+                            now,
+                        ),
+                    )
+                    inserted_movies += cur.rowcount
+                    film_id = cur.lastrowid
+                else:
+                    conn.execute(
+                        "UPDATE films SET release_date = COALESCE(release_date, ?) "
+                        "WHERE film_id = ?",
+                        (original_release_date, film_id),
+                    )
                 film_ids[slug] = film_id
 
                 genres = (row.get("genres") or "").split(",")
@@ -189,31 +235,27 @@ def import_kaggle_dataset(
                         )
                         inserted_genres += cur.rowcount
 
-        used_review_keys: Counter[tuple[int, str, str]] = Counter()
+        seen_review_keys: set[tuple[int, str, str]] = set()
         with reviews_csv.open("r", encoding="utf-8-sig", newline="") as src:
             for row_number, row in enumerate(csv.DictReader(src), start=2):
                 slug = (row.get("rotten_tomatoes_link") or "").strip()
                 film_id = film_ids.get(slug)
                 if film_id is None:
-                    cur = conn.execute(
-                        """INSERT INTO films
-                               (title, rt_slug, kaggle_id, created_at)
-                           VALUES (?, ?, ?, ?)
-                           ON CONFLICT(kaggle_id) DO NOTHING""",
-                        (
-                            f"Unknown Kaggle title ({slug})",
-                            slug,
-                            slug,
-                            now,
-                        ),
-                    )
-                    inserted_stub_movies += cur.rowcount
-                    film_id_row = conn.execute(
-                        "SELECT film_id FROM films WHERE kaggle_id = ?", (slug,)
-                    ).fetchone()
-                    if film_id_row is None:
-                        continue
-                    film_id = film_id_row["film_id"]
+                    film_id = _find_kaggle_film_id(conn, slug)
+                    if film_id is None:
+                        cur = conn.execute(
+                            """INSERT INTO films
+                                   (title, rt_slug, kaggle_id, created_at)
+                               VALUES (?, ?, ?, ?)""",
+                            (
+                                f"Unknown Kaggle title ({slug})",
+                                slug,
+                                slug,
+                                now,
+                            ),
+                        )
+                        inserted_stub_movies += cur.rowcount
+                        film_id = cur.lastrowid
                     film_ids[slug] = film_id
 
                 critic = (row.get("critic_name") or "").strip()
@@ -222,9 +264,10 @@ def import_kaggle_dataset(
                     critic = f"Unknown critic (Kaggle row {row_number})"
 
                 key = (film_id, critic.lower(), outlet.lower())
-                used_review_keys[key] += 1
-                if used_review_keys[key] > 1:
-                    critic = f"{critic} [Kaggle row {row_number}]"
+                if key in seen_review_keys:
+                    skipped_duplicate_reviews += 1
+                    continue
+                seen_review_keys.add(key)
 
                 top_critic = 1 if (row.get("top_critic") or "").strip().lower() == "true" else 0
 
@@ -265,6 +308,7 @@ def import_kaggle_dataset(
         "inserted_movies": inserted_movies,
         "inserted_genres": inserted_genres,
         "inserted_reviews": inserted_reviews,
+        "skipped_duplicate_reviews": skipped_duplicate_reviews,
         "inserted_stub_movies": inserted_stub_movies,
         "db_movies": db_movies,
         "db_reviews": db_reviews,
@@ -305,6 +349,7 @@ def main(argv: list[str] | None = None) -> None:
         f"Created {result['inserted_stub_movies']} placeholder films with "
         "title 'Unknown Kaggle title'."
     )
+    print(f"Skipped {result['skipped_duplicate_reviews']} duplicate reviews.")
 
 
 if __name__ == "__main__":

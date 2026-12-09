@@ -55,7 +55,7 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 | Critic outlet RSS feeds | Full review text, often before Rotten Tomatoes adds it |
 
 Kaggle's `production_company` field is not a distributor and is not used to populate `films.distributor`.
-Its `original_release_date` is stored as `films.original_release_date`; the schema does not infer a separate wide-release date from it. Wikidata's separate `release_date` is retained independently.
+Kaggle's `original_release_date` fills `films.release_date` only when that field is empty; it does not change `films.wide_release_date`. Existing Wikidata release dates are preserved.
 
 Data files are not committed to this repo. The collectors rebuild them.
 

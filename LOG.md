@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-08: Make Kaggle raw imports stable on rerun
+- **What:** The Kaggle importer now writes deterministic gzip archives with a zero mtime and skips replacing an existing archive when its compressed SHA-256 is unchanged. It keeps the first review per film/critic/outlet, skips later duplicates, and reports the skipped count. It reuses films matched by either `kaggle_id` or `rt_slug` and fills `release_date` from Kaggle only when empty, leaving `wide_release_date` unchanged. The schema migration preserves both date fields. Rerun tests verify unchanged database counts, exactly two raw-fetch rows, and hashes matching the saved files. Ruff formatted the changed Python files.
+- **Why:** Re-importing identical CSVs must not change saved raw data or create duplicate fetch records; repeated reviews should not inflate counts, and Kaggle imports must safely link existing Wikidata films without overwriting their release date or wide-release date.
+- **Files:** `src/rt_forecast/collectors/kaggle.py`, `src/rt_forecast/db/schema.sql`, `src/rt_forecast/db/db.py`, `tests/test_kaggle.py`, `tests/test_db.py`, `README.md`, `LOG.md`.
+- **Where:** `data/kaggle-import` (task #7). By: Claude.
+
 ## 2026-12-07: Correct Kaggle film metadata fields
 - **What:** The Kaggle importer no longer maps `production_company` into `films.distributor`; it stores `original_release_date` instead of `wide_release_date`. Added regression tests and clarified these field distinctions in the schema and README. The importer docstring notes Kaggle reviews get `first_seen_at` at import time and must be filtered by `published_date` for `as_of` queries. The raw CSV gzip/hash path streams data, the CLI reports newly created placeholder-title films, and the unnecessary `top_critic` exception handler was removed. Cleared 16,701 exact Kaggle production-company matches from the local database's `distributor` column (left 540 nonmatching values untouched), and migrated 16,546 dates from `wide_release_date` to `original_release_date`. Kept the separate Wikidata `release_date` and its values.
 - **Why:** The planned prior-model feature needs actual distributors, Kaggle's original release date should not be mislabeled as a wide-release date, and historical review filters must avoid using import time as publication time. Streaming also avoids loading the large CSVs and compressed copies into memory.

@@ -52,8 +52,10 @@ CREATE TABLE IF NOT EXISTS films (
     film_id           INTEGER PRIMARY KEY,
     title             TEXT NOT NULL,
     release_year      INTEGER,
-    original_release_date TEXT  -- Not necessarily the film's wide-release date.
-                           CHECK (original_release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    release_date      TEXT
+                      CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    wide_release_date TEXT
+                      CHECK (wide_release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     mpaa_rating       TEXT,
     runtime_min       INTEGER,
     distributor       TEXT,  -- Actual distributor; not Kaggle's production_company.
