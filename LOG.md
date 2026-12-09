@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-08: No-look-ahead director feature
+- **What:** Added `director_average()` in `src/rt_forecast/features/people.py`. It averages settled Kalshi Tomatometer scores across a target film's directors' earlier films, includes only settlements available by `as_of`, and returns `None` when the target has no precise release date or eligible history. Added a regression test with duplicate markets, the target film, a later release, and an earlier film whose score settles after `as_of`. Existing split and market-baseline tests already cover walk-forward ordering and price cutoffs.
+- **Why:** Point-in-time director history must not leak the target film's result, later releases, or outcomes unavailable at prediction time.
+- **Files:** `src/rt_forecast/features/people.py`, `tests/test_features.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-07: Select one earliest Wikidata release date per film
 - **What:** Replaces the release-date `FILTER NOT EXISTS` with a grouped `MIN` date query and selects the highest precision for that earliest date. Aggregates labels with English preferred and `mul` as fallback; the importer also deterministically keeps the earliest row and warns if the endpoint returns duplicate rows. Uses a distinct input variable for the precision aggregate, as required by WDQS.
 - **Why:** `query-next.wikidata.org` returned multiple release-date rows despite the anti-join, allowing the last row processed to overwrite a film's earliest date and include later-year releases. The exact-English label filter also excluded Inside Out, whose Wikidata label is tagged `mul`; a live run exposed an aggregate alias collision that mocked tests had missed.
