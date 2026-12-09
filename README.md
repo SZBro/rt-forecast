@@ -90,12 +90,23 @@ Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tes
 
 ## Kalshi Backfill
 
-After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch each event's
-clean Kalshi subtitle and save it with its event ticker in `kalshi_events`.
+After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch event titles
+and save the clean title with its event ticker in `kalshi_events`. A subtitle is
+used only when it also appears in the event title; otherwise the collector
+removes the Rotten Tomatoes score suffix from the event title. Repeated clean
+titles are flagged as `duplicate_title` on every matching event, including
+when only one event is selected for extraction.
 Kalshi does not include release dates in event metadata, so `release_date` is
 inferred as the Friday three days before the scheduled Monday settlement; the
 method is recorded in the table, and unusual titles or settlement dates are
 listed for review. Use `--event KXRT-RES` to process one event.
+
+After importing film metadata, run `uv run rt-match-kalshi-films` to link each
+KXRT event's markets to a `films` row. Matching normalizes punctuation,
+diacritics, ampersands, parenthesized title years, and equivalent sequel
+numbering, then requires an exact normalized title and a release year within
+one year. It reports the matched count and lists unresolved titles; ambiguous
+or differently numbered sequels are left unlinked for manual review.
 
 ## Wikidata film metadata
 

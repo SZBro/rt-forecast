@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-08: Match and clean Kalshi film titles
+- **What:** Added `rt-match-kalshi-films`, which links KXRT markets to film rows using normalized exact titles and a one-year release-year window. It handles punctuation/colons, diacritics, ampersands, parenthesized title years, and equivalent sequel numbering while leaving ambiguous or outdated same-name titles unlinked; the command reports the match count and unresolved events. Current DB result: 0/111 matched; the catalog's latest release year is 2020. Title extraction now rejects subtitles absent from the event title, strips legacy Rotten Tomatoes score suffixes, flags repeated clean titles on all affected events, and reuses an existing initialized database on reruns. Refreshed KXRT-SEND/DUN/DUNE: SEND now uses `Send Help`; duplicate flags mark both Dune tickers and the duplicate Send Help events.
+- **Why:** Kalshi, Wikidata, and Kaggle film records need a single reliable `film_id` join without accidentally assigning a current sequel to an older same-title film.
+- **Files:** `src/rt_forecast/collectors/kalshi_film_match.py`, `src/rt_forecast/collectors/kalshi_titles.py`, `tests/test_kalshi_film_match.py`, `tests/test_kalshi_titles.py`, `pyproject.toml`, `README.md`, `LOG.md`; local ignored `data/rt.db`.
+- **Where:** `kalshi-film-matching`. By: Claude, requested by Chris.
+
 ## 2026-12-08: Make Kaggle raw imports stable on rerun
 - **What:** The Kaggle importer now writes deterministic gzip archives with a zero mtime and skips replacing an existing archive when its compressed SHA-256 is unchanged. It keeps the first review per film/critic/outlet, skips later duplicates, and reports the skipped count. It reuses films matched by either `kaggle_id` or `rt_slug` and fills `release_date` from Kaggle only when empty, leaving `wide_release_date` unchanged. The schema migration preserves both date fields. Rerun tests verify unchanged database counts, exactly two raw-fetch rows, and hashes matching the saved files. Ruff formatted the changed Python files.
 - **Why:** Re-importing identical CSVs must not change saved raw data or create duplicate fetch records; repeated reviews should not inflate counts, and Kaggle imports must safely link existing Wikidata films without overwriting their release date or wide-release date.
