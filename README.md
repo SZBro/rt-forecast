@@ -85,12 +85,45 @@ Adding a package: `uv add <name>` (or `uv add --dev <name>` for dev tools), then
 
 Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tests in `tests/`. Data is written to `data/` (not committed).
 
+## Kalshi Backfill
+
 After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch each event's
 clean Kalshi subtitle and save it with its event ticker in `kalshi_events`.
 Kalshi does not include release dates in event metadata, so `release_date` is
 inferred as the Friday three days before the scheduled Monday settlement; the
 method is recorded in the table, and unusual titles or settlement dates are
 listed for review. Use `--event KXRT-RES` to process one event.
+
+## Wikidata film metadata
+
+Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:
+
+```bash
+uv run rt-backfill-wikidata --year 2015
+uv run rt-backfill-wikidata --year 2015 --credits-only
+```
+
+Each run saves the raw SPARQL responses under `data/raw/wikidata/`, then loads
+film metadata, genres, directors, and writers into SQLite. The command can be
+rerun safely. Use `--credits-only` to retry credits for matching films already
+in the database without repeating the film metadata query. Requests use the
+current Wikidata Query Service endpoint and wait 30–60 seconds between retries
+when rate-limited. The earliest release date anywhere in the world is selected
+across all years before filtering for the requested year, with no country
+preference. `release_year` is retained when Wikidata only gives year precision,
+while `release_date` stays NULL unless the date is known to the day.
+The film query includes items directly typed as film, animated film, anime
+film, or animated feature film; it does not broaden to every film subclass.
+If multiple Rotten Tomatoes IDs are linked to a film, the importer picks the
+lexicographically smallest ID; identifier conflicts are logged and skipped
+without blocking other films in the year.
+`films.rt_slug` stores the complete Rotten Tomatoes route ID, including its
+`m/` prefix (for example, `m/the_uncondemned`). Any Rotten Tomatoes scraper
+should store and match this same format.
+On re-import, existing non-null descriptive fields (title, MPAA rating, runtime,
+and distributor) are preserved; Wikidata fills only missing values. The chosen
+release year/date are refreshed on every import so precision corrections take
+effect.
 
 ## Roadmap
 
