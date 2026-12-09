@@ -22,7 +22,7 @@ Data sources → Collectors + database → Models → Edge vs. Kalshi price → 
 |---|---|
 | Kalshi data | Public market-data API, read-only, no account or keys: markets, candlesticks, order books. Settled markets older than the cutoff come from the `/historical/` endpoints. |
 | Film metadata | Wikidata (SPARQL, CC0). Not TMDB: its free license forbids commercial use. |
-| Reviews | Kaggle Rotten Tomatoes dataset (to about 2020), scraped Rotten Tomatoes pages (2021 to 2026), critic outlet RSS feeds. |
+| Reviews | Kaggle Rotten Tomatoes dataset (to about 2020) for training and replaying review timelines; critic outlet RSS feeds for live reviews, labeled by our classifier. **No Rotten Tomatoes scraping**: its Terms of Use ban robots, scrapers and data mining (robots.txt allows it, but the terms win). Final scores for Kalshi films come from Kalshi's own `settlement_value`. |
 | Prior model | LightGBM. Predicts p (chance a review is Fresh) and N (review count at settlement), plus confidence. Baselines first: director average, genre average. |
 | Review classifier | Our own: TF-IDF + logistic regression baseline, then fine-tuned DistilBERT. An LLM is only a benchmark/fallback (no paid API by default). |
 | Live updater | Beta-Binomial: prior as pseudo-reviews + reviews so far, Monte Carlo over remaining reviews, drift correction for early reviews. Outputs P(score > X) for every Kalshi threshold. |
@@ -63,7 +63,7 @@ Keep it simple: no Docker, Kubernetes, Airflow or Postgres.
   - After updating the log, **tell the user in chat**: one line saying `LOG.md` was updated, then a short bullet list of the important items logged (main features, decisions, new commands or dependencies). Skip minor details.
   - Several small changes for the same task can share one entry; edit that entry instead of adding near-duplicates.
 - Run `ruff` and `pytest` before opening a PR. Add tests for the updater, splits, and order/safety logic.
-- Be polite to external sites: descriptive User-Agent, delays between requests, retries with backoff. Check Rotten Tomatoes' terms and robots.txt before scraping.
+- Be polite to external sites: descriptive User-Agent, delays between requests, retries with backoff. Check a site's Terms of Use as well as its robots.txt before collecting from it; never scrape Rotten Tomatoes.
 
 ## How to help us
 
@@ -84,8 +84,8 @@ We are also using this project to learn data science and engineering for intervi
 | 5 | Live collector v1 | Skyler | Must, most urgent after #2 |
 | 6 | Server setup | Skyler | Can slip |
 | 7 | Kaggle import | Chris | Must |
-| 8 | Rotten Tomatoes scraper prototype | Chris | Must |
-| 9 | Live Rotten Tomatoes snapshots | Chris | Should |
+| 8 | Rotten Tomatoes scraper prototype (dropped Dec 6: RT terms ban scraping) | Chris | — |
+| 9 | Live Rotten Tomatoes snapshots (dropped Dec 6: replaced by #46 critic RSS) | Chris | — |
 | 10 | Wikidata pull v1 | Chris | Can slip |
 
-Deadline pressure: the collector must be running before the review embargoes lift for the Nov 30 films (likely Nov 24 to 26). Week 2's go/no-go check: rebuild each film's score at settlement time from review data and compare it to Kalshi's settled result.
+Deadline pressure: the collector must be running before the review embargoes lift for the Nov 30 films (likely Nov 24 to 26). The go/no-go check (#33): take each film's final score from Kalshi's `settlement_value`, settle the rounding rule from Kaggle counts, and confirm every market settled YES only when the score was strictly above its threshold.

@@ -79,6 +79,11 @@ def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
 # missing. Only ever append; each must match its definition in schema.sql.
 MIGRATIONS: list[tuple[str, str, str]] = [
     ("markets", "settlement_value", "REAL CHECK (settlement_value BETWEEN 0 AND 100)"),
+    (
+        "films",
+        "release_date",
+        "TEXT CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+    ),
 ]
 
 
