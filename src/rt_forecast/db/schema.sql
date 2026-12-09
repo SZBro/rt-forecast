@@ -253,6 +253,8 @@ CREATE TABLE IF NOT EXISTS classifications (
 -- Every prediction, live or backtest (rule 5). run_id groups one run, so
 -- re-running a backtest adds a new run instead of overwriting the old one.
 -- created_at is when the row was written; for backtests it is long after as_of.
+-- prob_calibrated / calibrator_version: set when a frozen calibrator (#37) was
+-- applied to prob_raw; the trader then decides on prob_calibrated.
 CREATE TABLE IF NOT EXISTS predictions (
     id                INTEGER PRIMARY KEY,
     run_id            TEXT NOT NULL,
@@ -263,6 +265,7 @@ CREATE TABLE IF NOT EXISTS predictions (
     model_version     TEXT NOT NULL,
     prob_raw          REAL NOT NULL CHECK (prob_raw BETWEEN 0 AND 1),
     prob_calibrated   REAL CHECK (prob_calibrated BETWEEN 0 AND 1),
+    calibrator_version TEXT,
     market_yes_bid    REAL CHECK (market_yes_bid BETWEEN 0 AND 1),
     market_yes_ask    REAL CHECK (market_yes_ask BETWEEN 0 AND 1),
     price_snapshot_id INTEGER REFERENCES price_snapshots (id),

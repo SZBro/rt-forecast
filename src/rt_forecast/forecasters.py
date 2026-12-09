@@ -21,7 +21,7 @@ Adding a model later (reviews, LightGBM prior) means writing another class with
 from __future__ import annotations
 
 import sqlite3
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from rt_forecast.models.base_rate_prior import (
     DEFAULT_N_FINAL,
@@ -30,6 +30,9 @@ from rt_forecast.models.base_rate_prior import (
 )
 from rt_forecast.models.updater import DEFAULT_SIMS, ReviewCounts, prob_above
 from rt_forecast.trading.sim import SimTrader, StepResult
+
+if TYPE_CHECKING:
+    from rt_forecast.calibration import Calibrator
 
 
 class Forecaster(Protocol):
@@ -83,9 +86,18 @@ class PriorOnly:
 
 
 def forecast_and_trade(
-    trader: SimTrader, forecaster: Forecaster, ticker: str, as_of: str
+    trader: SimTrader,
+    forecaster: Forecaster,
+    ticker: str,
+    as_of: str,
+    calibrator: Calibrator | None = None,
 ) -> StepResult:
-    """Forecast one market at as_of, log it, and maybe record a simulated trade."""
+    """Forecast one market at as_of, log it, and maybe record a simulated trade.
+
+    With a calibrator (#37), the raw probability goes through it and the trade
+    is decided on the calibrated one; both are logged with the calibrator's
+    version. The calibrator must have been fit on this forecaster's output.
+    """
     if trader.model_version != forecaster.version:
         # Rule 5: the logged model_version must be the model that made the number.
         raise ValueError(
@@ -93,4 +105,11 @@ def forecast_and_trade(
             f"but the forecaster is {forecaster.version!r}"
         )
     p = forecaster.prob(trader.conn, ticker, as_of)
-    return trader.step(ticker, as_of, p)
+    if calibrator is None:
+        return trader.step(ticker, as_of, p)
+    if calibrator.model_version != forecaster.version:
+        raise ValueError(
+            f"calibrator {calibrator.version} was fit on {calibrator.model_version!r}, "
+            f"not {forecaster.version!r}"
+        )
+    return trader.step(ticker, as_of, p, calibrator.apply(p), calibrator.version)
