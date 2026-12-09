@@ -89,6 +89,11 @@ MIGRATIONS: list[tuple[str, str, str]] = [
         "TEXT CHECK (wide_release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
     ),
     ("markets", "settlement_value", "REAL CHECK (settlement_value BETWEEN 0 AND 100)"),
+    (
+        "films",
+        "release_date",
+        "TEXT CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+    ),
 ]
 
 COLUMN_RENAMES: list[tuple[str, str, str]] = [

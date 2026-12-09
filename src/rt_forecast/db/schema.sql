@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS films (
     runtime_min       INTEGER,
     distributor       TEXT,  -- Actual distributor; not Kaggle's production_company.
     wikidata_qid      TEXT UNIQUE,
-    rt_slug           TEXT UNIQUE,
+    rt_slug           TEXT UNIQUE, -- full Rotten Tomatoes path ID, e.g. 'm/title_slug'
     kaggle_id         TEXT UNIQUE,
     created_at        TEXT NOT NULL
                       CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
@@ -130,6 +130,26 @@ CREATE TABLE IF NOT EXISTS markets (
 
 CREATE INDEX IF NOT EXISTS idx_markets_film
     ON markets (film_id);
+
+-- One event-level title per KXRT film, kept separate from threshold contracts
+-- so the clean title can later be matched to films without duplicating it.
+-- release_date is inferred from the scheduled Monday settlement; Kalshi's
+-- event metadata itself does not provide a release date.
+CREATE TABLE IF NOT EXISTS kalshi_events (
+    event_ticker        TEXT PRIMARY KEY,
+    series_ticker       TEXT NOT NULL,
+    kalshi_title        TEXT,
+    clean_title         TEXT,
+    settles_at          TEXT
+                        CHECK (settles_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    release_date        TEXT
+                        CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    release_date_method TEXT,
+    odd_cases           TEXT NOT NULL,
+    raw_fetch_id        INTEGER REFERENCES raw_fetches (id),
+    updated_at          TEXT NOT NULL
+                        CHECK (updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
+) STRICT;
 
 
 -- ---------------------------------------------------------------------------

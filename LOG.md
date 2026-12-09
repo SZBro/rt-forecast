@@ -19,13 +19,79 @@ Entry format:
 - **What:** The Kaggle importer now writes deterministic gzip archives with a zero mtime and skips replacing an existing archive when its compressed SHA-256 is unchanged. It keeps the first review per film/critic/outlet, skips later duplicates, and reports the skipped count. It reuses films matched by either `kaggle_id` or `rt_slug` and fills `release_date` from Kaggle only when empty, leaving `wide_release_date` unchanged. The schema migration preserves both date fields. Rerun tests verify unchanged database counts, exactly two raw-fetch rows, and hashes matching the saved files. Ruff formatted the changed Python files.
 - **Why:** Re-importing identical CSVs must not change saved raw data or create duplicate fetch records; repeated reviews should not inflate counts, and Kaggle imports must safely link existing Wikidata films without overwriting their release date or wide-release date.
 - **Files:** `src/rt_forecast/collectors/kaggle.py`, `src/rt_forecast/db/schema.sql`, `src/rt_forecast/db/db.py`, `tests/test_kaggle.py`, `tests/test_db.py`, `README.md`, `LOG.md`.
-- **Where:** `data/kaggle-import` (task #7). By: Claude.
+- **Where:** `data/kaggle-import` (task #7). By: Claude, requested by Chris.
 
 ## 2026-12-07: Correct Kaggle film metadata fields
 - **What:** The Kaggle importer no longer maps `production_company` into `films.distributor`; it stores `original_release_date` instead of `wide_release_date`. Added regression tests and clarified these field distinctions in the schema and README. The importer docstring notes Kaggle reviews get `first_seen_at` at import time and must be filtered by `published_date` for `as_of` queries. The raw CSV gzip/hash path streams data, the CLI reports newly created placeholder-title films, and the unnecessary `top_critic` exception handler was removed. Cleared 16,701 exact Kaggle production-company matches from the local database's `distributor` column (left 540 nonmatching values untouched), and migrated 16,546 dates from `wide_release_date` to `original_release_date`. Kept the separate Wikidata `release_date` and its values.
 - **Why:** The planned prior-model feature needs actual distributors, Kaggle's original release date should not be mislabeled as a wide-release date, and historical review filters must avoid using import time as publication time. Streaming also avoids loading the large CSVs and compressed copies into memory.
 - **Files:** `src/rt_forecast/collectors/kaggle.py`, `src/rt_forecast/db/db.py`, `src/rt_forecast/db/schema.sql`, `tests/test_kaggle.py`, `tests/test_db.py`, `README.md`, `LOG.md`; local ignored `data/rt.db`.
-- **Where:** `data/kaggle-import` (task #7). By: Claude.
+- **Where:** `data/kaggle-import` (task #7). By: Claude, requested by Chris.
+
+## 2026-12-07: Kalshi event title extraction
+- **What:** Added `rt-kalshi-titles` to fetch event-level Kalshi subtitles, store clean titles and event tickers in `kalshi_events`, infer Friday release dates from scheduled Monday settlements, and report title/date oddities for review. Raw event responses are saved and linked.
+- **Why:** The contract-level backfill repeats market titles across thresholds and does not provide a clean event name. The event API provides the subtitle but no release date, so the date is explicitly marked as inferred and omitted when settlement is not Monday.
+- **Files:** `src/rt_forecast/collectors/kalshi.py`, `src/rt_forecast/collectors/kalshi_titles.py`, `src/rt_forecast/db/schema.sql`, `tests/test_db.py`, `tests/test_kalshi_titles.py`, `pyproject.toml`, `README.md`.
+- **Where:** `title-extraction/v1`. By: Claude, reviewed by Chris.
+
+## 2026-12-07: Select one earliest Wikidata release date per film
+- **What:** Replaces the release-date `FILTER NOT EXISTS` with a grouped `MIN` date query and selects the highest precision for that earliest date. Aggregates labels with English preferred and `mul` as fallback; the importer also deterministically keeps the earliest row and warns if the endpoint returns duplicate rows. Uses a distinct input variable for the precision aggregate, as required by WDQS.
+- **Why:** `query-next.wikidata.org` returned multiple release-date rows despite the anti-join, allowing the last row processed to overwrite a film's earliest date and include later-year releases. The exact-English label filter also excluded Inside Out, whose Wikidata label is tagged `mul`; a live run exposed an aggregate alias collision that mocked tests had missed.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-06: Simulated trader (task #23)
+- **What:** New `src/rt_forecast/trading/` package. `rules.py` (pure functions): `trading_fee()` (Kalshi taker fee, rounded up to the cent), `edge_after_fees()`, `kelly_fraction()`, `size_order()` and `decide()`: buy YES at the ask or NO at 1 - bid, only if the edge after fees is at least `margin` (0.03), sized at 1/4 Kelly on cash, capped per trade ($50), per market ($100) and in total open cost ($500), and never more contracts than the book showed (`partial` when the book was smaller than wanted). `sim.py`: `SimTrader.step(ticker, as_of, prob)` reads the latest `price_snapshots` row with `ts <= as_of`, logs a `predictions` row, skips stale prices (default older than 30 min), closed markets and repeats, rebuilds cash and open positions from the run's earlier trades, and inserts one `trades` row. `uv run rt-sim-trade [--split dev|train] [--offset 0.10 | --constant 0.5] [--assume-depth 25] [--max-age-hours 6]` replays past candles with a placeholder probability (market price + offset) at 7 days, 3 days and 24 hours before settlement, then reports trades, fees and P&L on settled results. First dev run (20 films, $1,000 bankroll, depth assumed 25): p = price + 0.10 made 407 YES trades, fees $55.28, P&L -$362.59 (-15.1%); p = price - 0.10 made 410 NO trades, fees $60.44, P&L +$72.04 (+3.0%). A rerun records nothing new (407 `duplicate`). No schema change.
+- **Why:** The fee formula is Kalshi's published taker fee, 0.07 × C × P × (1 − P) rounded up to the cent, with no settlement fee. `GET /series/KXRT` shows `fee_type` quadratic and `fee_multiplier` 1, so KXRT pays the standard rate. Simulated trades take the book, so they always pay the taker fee. Buying NO at 1 − bid is how Kalshi fills "sell YES at the bid". Positions are held to settlement (no exits in v1). Kelly sizing uses the price plus the fee per contract, then the real rounded fee is rechecked, because rounding up makes small orders cost more per contract. Restart safety comes from the existing UNIQUE keys: a prediction is unique on (run_id, ticker, as_of), `trade_key` = `<prediction_id>:<side>:buy`, and a rerun with a different probability for the same run is refused, not overwritten (rule 3). Caps are rebuilt from the database on every step, so they still hold after a restart. A market that settled before as_of pays back into cash; its result was public by then, so this isn't look-ahead. Hourly candles have no book sizes, so the backtest must assume a depth (`--assume-depth`). With no depth, the trader refuses to trade (`no_depth`). The live collector records real sizes. The placeholder has no skill, so the YES-side loss is expected: it shows what the spread plus fees cost. The NO-side gain on 20 films is noise until a real model is tested. The test split is refused. `step()` logs the prediction itself, so #40 and #41 should call `step()` rather than log predictions separately.
+- **Files:** `src/rt_forecast/trading/{__init__,rules,sim,cli}.py`, `tests/test_trader.py`, `pyproject.toml`.
+- **Where:** `trader/v1` (task #23), from `main` at `2a222ee`. By: Claude, requested by Skyler.
+
+## 2026-12-06: GitHub Actions CI (task #31, CI half)
+- **What:** `.github/workflows/ci.yml` runs `uv sync --frozen`, `uv run ruff check` and `uv run pytest` on every pull request and every push to `main` (ubuntu-latest, Python 3.11, `astral-sh/setup-uv@v10.4.2` with its cache; setup-uv publishes no `v10` shortcut tag, so the exact release is pinned). A newer push to the same PR cancels the older run.
+- **Why:** Every change goes through a PR, so each one should show lint and test results before review. Checked first that the suite needs no network or real database: all 112 tests passed locally with sockets blocked and no `.env` or `data/` (HTTP is mocked, databases are in `tmp_path`), so nothing had to be skipped. `--frozen` installs what `uv.lock` pins, the same as the server. Read-only `contents` permission, no secrets. The server-deploy half of #31 is left for Skyler (needs his SSH key).
+- **Files:** `.github/workflows/ci.yml`.
+- **Where:** `ci/v1` (task #31). By: Claude, requested by Skyler.
+
+## 2026-12-06: Drop Rotten Tomatoes scraping
+- **What:** `CLAUDE.md` no longer lists scraped Rotten Tomatoes pages as a review source. Live reviews now come from critic outlet RSS feeds (new issue #46), labeled by our classifier (#38, now a Must), and final scores for Kalshi films come from Kalshi's `settlement_value`. The working-conventions line now says to check a site's Terms of Use as well as robots.txt, and never to scrape Rotten Tomatoes. Tasks #8 and #9 are marked dropped in the Week 1 table. On the board, #8 and #9 were closed as not planned; #33 and #39 now need #7 (Kaggle) instead of #8; #41 needs #38, #40 and #46.
+- **Why:** robots.txt allows film and review pages, but the Rotten Tomatoes / Fandango Terms of Use (updated Jan 6 2026, Sections 2, 6 and 10) ban robots, scrapers, data mining and systematic retrieval into a database without written permission. The original goals stay the same; only the data source changes. The `scraper/v1` branch had no scraper code, so nothing was lost.
+- **Files:** `CLAUDE.md`, `LOG.md`.
+- **Where:** `docs/no-rt-scraping`. By: Claude, requested by Skyler.
+
+## 2026-12-05: Preserve existing descriptive film metadata
+- **What:** Makes film metadata merges consistently fill missing title, MPAA rating, runtime, and distributor fields without replacing existing non-null values. Release year/date remain refreshed from Wikidata so date and precision corrections are applied.
+- **Why:** The upsert previously used conflicting precedence for runtime/distributor versus title/rating, while release-date refresh is required to clear fabricated precision dates.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Standardize Rotten Tomatoes ID format
+- **What:** Documents and tests `films.rt_slug` as the complete Rotten Tomatoes route ID, including the `m/` prefix (for example, `m/the_uncondemned`). The Wikidata importer stores the P1258 value unchanged, and the future RT scraper must use the same format.
+- **Why:** Matching Wikidata records to Rotten Tomatoes data requires both collectors to store the same identifier representation.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `src/rt_forecast/db/schema.sql`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Include animated and anime films in Wikidata query
+- **What:** The film query now accepts direct types for film (`Q11424`), animated film (`Q202866`), anime film (`Q20650540`), and animated feature film (`Q29168811`) instead of requiring only `P31=film`. It remains an explicit type list rather than traversing all subclasses, avoiding broader TV-episode coverage.
+- **Why:** The direct film-only filter excluded animated and anime movies with Rotten Tomatoes IDs.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Update Wikidata query service and retry credits
+- **What:** Switches the Wikidata endpoint to `query-next.wikidata.org`, applies 30/60-second minimum backoff for 429 responses (while honoring a longer `Retry-After`), and adds `--credits-only` to retry director/writer imports from database films for the selected year.
+- **Why:** The legacy query service timed out during credits requests; long retries had been consuming the rate-limit budget, and rerunning a year repeated the successful films query.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Handle conflicting Wikidata film identifiers
+- **What:** Selects the lexicographically smallest Rotten Tomatoes ID, orders film results by QID, and logs/skips QID/RT ID conflicts per film instead of aborting the yearly import. A matching QID can replace a previously stored alternate RT ID when that ID is not claimed by another film. The command summary reports skipped conflicts.
+- **Why:** Multiple RT IDs on a Wikidata item made `SAMPLE` vary between reruns, while shared IDs or legacy random selections could abort and discard an entire year.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
+
+## 2026-12-05: Correct Wikidata release-date precision
+- **What:** The film query reads date statement values and `wikibase:timePrecision`, selects the earliest release date worldwide across all years with no country preference, and filters by year only after choosing that date. Year-only and month-only dates keep `release_year` but store `release_date` as NULL; rerunning a year clears the old fabricated January 1 value.
+- **Why:** The prior query used the earliest publication date only within the requested year and treated Wikidata's year-precision `January 1` placeholder as a real date.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
 
 ## 2026-12-03: Beta-Binomial live updater (task #20)
 - **What:** `src/rt_forecast/models/updater.py` turns a prior (`Prior`: p = chance a review is Fresh, `strength` in pseudo-reviews, expected final review count `n_final` and its sd) plus Fresh/Rotten counts so far (`ReviewCounts`) into P(final Tomatometer > X) for every Kalshi threshold. `prob_above()` uses Monte Carlo (draw N, then the Fresh rate q from the posterior Beta(alpha + F, beta + R), then the remaining Fresh count from Binomial(N - F - R, q), then the rounded score). `exact_prob_above()` gives the exact Beta-Binomial answer when N is known; `tomatometer()` applies the rounding. A `DriftCorrection` hook (default `no_drift`) sits between the posterior and the remaining reviews, for the drift correction to be fitted once review data exists. Tests use made-up counts with known answers.
@@ -37,7 +103,13 @@ Entry format:
 - **What:** Deduplicated the local critic-reviews CSV from 1,130,017 to 1,010,537 rows, removing 119,480 repeated rows. Matched nonblank reviews by film, critic, outlet, and case/whitespace-normalized text; blank-text rows were merged only when every column matched. Kept first-occurrence metadata on conflicts (9 groups had conflicting dates; one also had conflicting score and label), and retained the original compressed CSV unchanged under `data/raw/kaggle/`.
 - **Why:** Repeated reviews would otherwise inflate counts and bias review-based analyses.
 - **Files:** `data/kaggle-rotten-tomatoes/rotten_tomatoes_critic_reviews.csv` (local/ignored), `LOG.md`.
-- **Where:** `data/kaggle-import` (task #7). By: Claude.
+- **Where:** `data/kaggle-import` (task #7). By: Claude, requested by Chris.
+- 
+## 2026-12-02: Wikidata film metadata pull
+- **What:** Added `rt-backfill-wikidata --year YYYY`, with a per-year film query and batched director/writer queries scoped to those film QIDs. It saves gzipped raw responses and their SPARQL text, uses a descriptive User-Agent and paced/retried requests, commits completed film/credit batches so runs can resume, and loads film metadata, genres, people, and role links into SQLite. Added `films.release_date` with an upgrade migration.
+- **Why:** Collect Wikidata film metadata a year at a time without overloading WDQS or confusing a general release date with the project's wide-release date.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `src/rt_forecast/db/schema.sql`, `src/rt_forecast/db/db.py`, `tests/test_wikidata.py`, `pyproject.toml`, `README.md`.
+- **Where:** `wikidata/v1`. By: Claude, requested by Chris.
 
 ## 2026-11-29: Evaluation and market baseline (task #19)
 - **What:** `src/rt_forecast/evaluation.py`: Brier score, log loss, a calibration table, and a bootstrap confidence interval that resamples whole films. `src/rt_forecast/models/market_baseline.py` and `uv run rt-market-baseline [--split train|dev]` score Kalshi's own price as a forecast at 7 days, 3 days and 24 hours before each market's scheduled settlement. First result on the 20 dev films: Brier 0.131 at 7 days, 0.028 at 3 days, 0.013 at 24 hours (train's 58 films: 0.098 / 0.034 / 0.011). On "contested" markets (price between 5% and 95%), Brier is 0.204 / 0.137 / 0.111. `--plot [PATH]` saves a calibration plot (reliability diagram, one line per horizon, dot size = forecasts in the bin) to `data/reports/market_calibration_<split>.png` by default, via `plot_calibration()` in `evaluation.py`. Added `numpy` (it was only there through pandas) and `matplotlib` as direct dependencies. `splits.py` gains `walk_forward_folds(conn, n_folds=4, min_train=20)`: time-ordered rounds over train + dev films, each learning only from earlier films and checking the next block (on real data: 4 rounds of 13 to 16 films, Apr 20 to Oct 12); `film_dates()` is split out of `event_splits()` so both share one rule for a film's date.
