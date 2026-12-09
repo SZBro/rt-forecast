@@ -98,6 +98,17 @@ class Market:
 
 
 @dataclass(frozen=True)
+class Event:
+    """Kalshi event metadata shared by a film's threshold markets."""
+
+    event_ticker: str
+    series_ticker: str
+    title: str
+    sub_title: str
+    raw: dict[str, Any] = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True)
 class Candle:
     """One candlestick. Prices are closing values for the period, 0-1."""
 
@@ -196,6 +207,17 @@ def parse_market(m: dict[str, Any]) -> Market:
         volume=_num(m, "volume"),
         open_interest=_num(m, "open_interest"),
         raw=m,
+    )
+
+
+def parse_event(body: dict[str, Any]) -> Event:
+    event = body["event"]
+    return Event(
+        event_ticker=event["event_ticker"],
+        series_ticker=event["series_ticker"],
+        title=event.get("title", ""),
+        sub_title=event.get("sub_title", ""),
+        raw=event,
     )
 
 
@@ -379,6 +401,10 @@ class KalshiClient:
                 raise
             body = self.get_json(f"/historical/markets/{ticker}")
         return parse_market(body["market"])
+
+    def get_event(self, ticker: str) -> Event:
+        """One event's display title and subtitle."""
+        return parse_event(self.get_json(f"/events/{ticker}"))
 
     def historical_cutoff(self) -> str:
         """Markets settled before this time are only on /historical/. Cached per client."""

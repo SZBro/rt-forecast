@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-07: Kalshi event title extraction
+- **What:** Added `rt-kalshi-titles` to fetch event-level Kalshi subtitles, store clean titles and event tickers in `kalshi_events`, infer Friday release dates from scheduled Monday settlements, and report title/date oddities for review. Raw event responses are saved and linked.
+- **Why:** The contract-level backfill repeats market titles across thresholds and does not provide a clean event name. The event API provides the subtitle but no release date, so the date is explicitly marked as inferred and omitted when settlement is not Monday.
+- **Files:** `src/rt_forecast/collectors/kalshi.py`, `src/rt_forecast/collectors/kalshi_titles.py`, `src/rt_forecast/db/schema.sql`, `tests/test_db.py`, `tests/test_kalshi_titles.py`, `pyproject.toml`, `README.md`.
+- **Where:** `title-extraction/v1`. By: Claude, reviewed by Chris.
+
 ## 2026-12-07: Select one earliest Wikidata release date per film
 - **What:** Replaces the release-date `FILTER NOT EXISTS` with a grouped `MIN` date query and selects the highest precision for that earliest date. Aggregates labels with English preferred and `mul` as fallback; the importer also deterministically keeps the earliest row and warns if the endpoint returns duplicate rows. Uses a distinct input variable for the precision aggregate, as required by WDQS.
 - **Why:** `query-next.wikidata.org` returned multiple release-date rows despite the anti-join, allowing the last row processed to overwrite a film's earliest date and include later-year releases. The exact-English label filter also excluded Inside Out, whose Wikidata label is tagged `mul`; a live run exposed an aggregate alias collision that mocked tests had missed.
