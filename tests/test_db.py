@@ -13,6 +13,7 @@ EXPECTED_TABLES = {
     "people",
     "film_people",
     "markets",
+    "kalshi_events",
     "price_snapshots",
     "reviews",
     "rt_snapshots",
