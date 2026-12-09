@@ -26,10 +26,15 @@ review as a coin flip with an unknown chance q of landing Fresh.
    With fixed N an exact answer exists (exact_prob_above); Monte Carlo is the
    main path because uncertain N and drift correction break the neat formula.
 
-Settlement (checked on all 1,655 backfilled markets): every KXRT market has
-strike_type 'greater', integer thresholds and an integer settlement score, and
-all 48 markets whose score equalled the threshold settled NO. So YES means the
-rounded score is strictly above the threshold: score > X.
+Settlement outcome check (2026-12-08 database): all 1,566 settled contracts
+with numeric settlement values agree with YES iff score > threshold; all 50
+contracts where score equalled threshold settled NO. Fifteen finalized Scream 7
+contracts have Kalshi's nonnumeric expiration_value "Above 32", so the full
+settled-market check remains incomplete.
+
+Kaggle rounding check: nearest, half up, matches all 17,389 films whose
+nonzero Fresh/Rotten counts sum to tomatometer_count. The score is rounded
+before comparing it strictly to a Kalshi threshold.
 
 No look-ahead: every function takes as_of, and refuses a prior or counts that
 were made after it. Deterministic: same inputs and seed, same answer.
@@ -122,7 +127,7 @@ def no_drift(alpha_post: float, beta_post: float, n_so_far: int, as_of: str) -> 
 # ---------------------------------------------------------------------------
 
 
-def tomatometer(fresh, total, rule: str = "floor") -> np.ndarray:
+def tomatometer(fresh, total, rule: str = "nearest") -> np.ndarray:
     """The whole-number score Rotten Tomatoes shows for fresh / total.
 
     Integer arithmetic only, so 29 of 100 can't become 28.999... and round down.
@@ -133,10 +138,8 @@ def tomatometer(fresh, total, rule: str = "floor") -> np.ndarray:
     nearest  round half up, but 100 / 0 only for unanimous films, which fits
              the same example.
 
-    OPEN QUESTION: floor is a provisional default. The two rules differ only
-    when the fraction ends in .5 or more (159/200: floor 79, nearest 80). Once
-    rt_snapshots has shown scores next to Fresh/Rotten counts, any such
-    snapshot settles it (part of the settlement-score check).
+    The default is nearest, half up, based on the Kaggle Fresh/Rotten counts
+    and published Tomatometer scores.
     """
     fresh = np.asarray(fresh, dtype=np.int64)
     total = np.asarray(total, dtype=np.int64)
@@ -169,7 +172,7 @@ def simulate_scores(
     *,
     n_sims: int = DEFAULT_SIMS,
     seed: int = 0,
-    rounding: str = "floor",
+    rounding: str = "nearest",
     drift: DriftCorrection = no_drift,
 ) -> np.ndarray:
     """n_sims draws of the final (rounded) Tomatometer at settlement."""
@@ -196,7 +199,7 @@ def prob_above(
     *,
     n_sims: int = DEFAULT_SIMS,
     seed: int = 0,
-    rounding: str = "floor",
+    rounding: str = "nearest",
     drift: DriftCorrection = no_drift,
 ) -> dict[float, float]:
     """P(final score > X) for each Kalshi threshold X (YES iff strictly above)."""
@@ -212,7 +215,7 @@ def exact_prob_above(
     thresholds: Iterable[float],
     as_of: str,
     *,
-    rounding: str = "floor",
+    rounding: str = "nearest",
     drift: DriftCorrection = no_drift,
 ) -> dict[float, float]:
     """The same answer without simulation, when N is known (n_final_sd == 0).
