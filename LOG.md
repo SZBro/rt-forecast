@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-08: Prefer day-precision dates within the earliest year
+- **What:** The Wikidata query now finds each film's earliest release year from all date statements, then selects the earliest day-precision date within that year; if none exists, it retains the earliest imprecise date so the year is still imported without a fabricated full date. Added query and importer regression coverage for year-only and day-precision dates in the same year.
+- **Why:** Year-only Wikidata dates are represented as January 1 and could incorrectly win a timestamp `MIN`, causing films with a real date in that same year to lose their `release_date`.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`.
+- **Where:** `wikidata/v2`. By: Claude, requested by Chris.
+
 ## 2026-12-07: Kalshi event title extraction
 - **What:** Added `rt-kalshi-titles` to fetch event-level Kalshi subtitles, store clean titles and event tickers in `kalshi_events`, infer Friday release dates from scheduled Monday settlements, and report title/date oddities for review. Raw event responses are saved and linked.
 - **Why:** The contract-level backfill repeats market titles across thresholds and does not provide a clean event name. The event API provides the subtitle but no release date, so the date is explicitly marked as inferred and omitted when settlement is not Monday.

@@ -123,21 +123,33 @@ WHERE {{
   FILTER(BOUND(?englishMovieLabel) || BOUND(?multilingualMovieLabel))
 
   {{
-    SELECT ?movie ?releaseDate (MAX(?candidatePrecision) AS ?releasePrecision) WHERE {{
+    SELECT ?movie ?releaseDate ?releasePrecision WHERE {{
       {{
-        SELECT ?movie (MIN(?candidateDate) AS ?releaseDate) WHERE {{
+        SELECT ?movie
+               (MIN(YEAR(?candidateDate)) AS ?earliestYear)
+               (MIN(?candidateDate) AS ?earliestDate)
+               (MIN(IF(
+                 ?candidatePrecision >= 11,
+                 ?candidateDate,
+                 "9999-12-31T23:59:59Z"^^xsd:dateTime
+               )) AS ?earliestDayDate)
+        WHERE {{
           ?movie p:P577 ?candidateStatement.
           ?candidateStatement psv:P577 ?candidateDateValue.
-          ?candidateDateValue wikibase:timeValue ?candidateDate.
+          ?candidateDateValue wikibase:timeValue ?candidateDate;
+                               wikibase:timePrecision ?candidatePrecision.
         }}
         GROUP BY ?movie
       }}
-      ?movie p:P577 ?dateStatement.
-      ?dateStatement psv:P577 ?dateValue.
-      ?dateValue wikibase:timeValue ?releaseDate;
-                 wikibase:timePrecision ?candidatePrecision.
+      BIND(
+        IF(YEAR(?earliestDayDate) = ?earliestYear, ?earliestDayDate, ?earliestDate)
+        AS ?releaseDate
+      )
+      BIND(
+        IF(YEAR(?earliestDayDate) = ?earliestYear, 11, 9)
+        AS ?releasePrecision
+      )
     }}
-    GROUP BY ?movie ?releaseDate
   }}
   FILTER(YEAR(?releaseDate) = {year})
 
@@ -304,6 +316,19 @@ def _value(binding: dict[str, Any], key: str) -> str | None:
     return value["value"] if value else None
 
 
+def _film_binding_sort_key(binding: dict[str, Any]) -> tuple[str, int, int, str, int]:
+    release_value = _value(binding, "releaseDate") or ""
+    date_match = re.match(r"\+?(\d{4})-", release_value)
+    precision = int(_value(binding, "releasePrecision") or "0")
+    return (
+        _qid(_value(binding, "movie")),
+        int(date_match.group(1)) if date_match else 10_000,
+        -int(precision >= 11),
+        release_value,
+        -precision,
+    )
+
+
 def _qid(uri: str | None) -> str:
     match = re.search(r"/entity/(Q\d+)$", uri or "")
     if not match:
@@ -452,14 +477,7 @@ class WikidataCollector:
             film_ids = {}
             genres_added = 0
             skipped_conflicts = 0
-            ordered_bindings = sorted(
-                film_bindings,
-                key=lambda item: (
-                    _qid(_value(item, "movie")),
-                    _value(item, "releaseDate") or "",
-                    -int(_value(item, "releasePrecision") or "0"),
-                ),
-            )
+            ordered_bindings = sorted(film_bindings, key=_film_binding_sort_key)
             unique_bindings = []
             seen_qids = set()
             for binding in ordered_bindings:
