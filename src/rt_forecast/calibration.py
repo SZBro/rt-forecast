@@ -25,8 +25,9 @@ fix "too sure" or "not sure enough"; it cannot add knowledge the model lacks.
 
 Using it: `rt-backtest --calibrator <version>` applies a frozen calibrator,
 and logs prob_raw, prob_calibrated and calibrator_version on every prediction
-(rule 5). `--calibrator-cv` refits it without each film in turn, so the
-backtest's P&L and Brier are out of sample too.
+(rule 5). `--calibrator-cv` refits it, at each decision, on only the dev films
+that had settled by then (rule 1), so the backtest's P&L and Brier are out of
+sample and never use a later film's result.
 """
 
 from __future__ import annotations
@@ -278,24 +279,48 @@ def load_calibrator(version: str, directory: Path | None = None) -> Calibrator:
     return cal
 
 
-def refit_without(cal: Calibrator, points: list[FitPoint], event: str) -> Calibrator:
-    """The same recipe as `cal`, fit on its points minus one film (for out-of-sample tests).
+def film_settled_at(conn: sqlite3.Connection, events: list[str]) -> dict[str, str]:
+    """When each film's results became known: the time its LAST market settled.
 
-    Not frozen or saved: its version says what it is, so the logged predictions
-    show which fold made them.
+    The real settled_at, not the scheduled Monday: Kalshi sometimes settles days
+    late, and a result nobody has seen yet can't be learned from. A film with an
+    unsettled market is left out (its results aren't all known).
+    """
+    if not events:
+        return {}
+    marks = ",".join("?" * len(events))
+    rows = conn.execute(
+        f"""
+        SELECT event_ticker, MAX(settled_at), COUNT(*) - COUNT(settled_at)
+        FROM markets WHERE event_ticker IN ({marks}) GROUP BY event_ticker
+        """,
+        events,
+    ).fetchall()
+    return {event: at for event, at, unsettled in rows if at is not None and unsettled == 0}
+
+
+def refit_on(cal: Calibrator, points: list[FitPoint], events: set[str]) -> Calibrator:
+    """The same recipe as `cal`, fit only on these films' points (one backtest fold).
+
+    Not frozen or saved: its version names the fold (film count + data hash),
+    so the logged predictions show exactly which fit made them.
     """
     if data_hash(points) != cal.data_hash:
         raise ValueError(f"these are not the points {cal.version} was fit on")
-    rest = [pt for pt in points if pt.event != event]
-    params = FITTERS[cal.method]([pt.p for pt in rest], [pt.y for pt in rest])
+    keep = [pt for pt in points if pt.event in events]
+    if not keep:
+        raise ValueError("no points for these films")
+    films = sorted({pt.event for pt in keep})
+    params = FITTERS[cal.method]([pt.p for pt in keep], [pt.y for pt in keep])
+    dh = data_hash(keep)
     return Calibrator(
         **{
             **asdict(cal),
-            "version": f"{cal.version}-lofo-{event}",
+            "version": f"{cal.version}-fwd{len(films)}-{dh[:6]}",
             "params": params,
-            "fit_films": sorted({pt.event for pt in rest}),
-            "n_fit": len(rest),
-            "data_hash": data_hash(rest),
+            "fit_films": films,
+            "n_fit": len(keep),
+            "data_hash": dh,
             "clip": cal.clip,
         }
     )

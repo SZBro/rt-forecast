@@ -12,6 +12,7 @@ from rt_forecast.calibration import (
     CLIP_LO,
     FitPoint,
     apply_params,
+    film_settled_at,
     fit_calibrator,
     fit_isotonic,
     fit_platt,
@@ -19,7 +20,7 @@ from rt_forecast.calibration import (
     load_calibrator,
     load_fit_points,
     lofo_folds,
-    refit_without,
+    refit_on,
     save_calibrator,
 )
 from rt_forecast.calibration import main as calibrate_main
@@ -192,15 +193,51 @@ def test_same_data_same_version_and_no_overwrite(conn, tmp_path):
         save_calibrator(tampered, tmp_path)
 
 
-def test_refit_without_drops_exactly_one_film(conn):
+def test_refit_on_fits_only_the_given_films(conn):
     forecaster = raw_run(conn)
     _, points = load_fit_points(conn, RUN)
     cal = fit_calibrator(points, "isotonic", forecaster.version, RUN)
-    fold = refit_without(cal, points, "KXRT-D3")
-    assert fold.fit_films == sorted(set(DEV) - {"KXRT-D3"})
-    assert fold.version == f"{cal.version}-lofo-KXRT-D3"
+    fold = refit_on(cal, points, {"KXRT-D1", "KXRT-D2"})
+    assert fold.fit_films == ["KXRT-D1", "KXRT-D2"]
+    assert fold.n_fit == sum(pt.event in {"KXRT-D1", "KXRT-D2"} for pt in points)
+    assert fold.version.startswith(f"{cal.version}-fwd2-")
     with pytest.raises(ValueError, match="not the points"):
-        refit_without(cal, points[1:], "KXRT-D3")
+        refit_on(cal, points[1:], {"KXRT-D1"})
+
+
+def test_forward_calibrators_never_learn_from_a_film_not_yet_settled(conn):
+    """Chris's #59 review: every fold uses only films whose markets settled before as_of."""
+    forecaster = raw_run(conn)
+    _, points = load_fit_points(conn, RUN)
+    cal = fit_calibrator(points, "isotonic", forecaster.version, RUN)
+    settled = film_settled_at(conn, cal.fit_films)
+    pick = backtest.forward_calibrators(conn, cal, min_films=1)
+    seen = set()
+    for pt in backtest.timeline(conn, events_in(conn, "dev"), HOURS):
+        fold = pick(pt.ticker, pt.as_of)
+        if fold is None:  # nothing settled yet: the first Monday's films trade raw
+            assert not any(at < pt.as_of for at in settled.values())
+            continue
+        assert all(settled[e] < pt.as_of for e in fold.fit_films)
+        assert pt.ticker.rsplit("-", 1)[0] not in fold.fit_films
+        seen.add(tuple(fold.fit_films))
+    assert seen == {("KXRT-D1", "KXRT-D2"), ("KXRT-D1", "KXRT-D2", "KXRT-D3")}
+    # Too few settled films: raw, even late in the window.
+    strict = backtest.forward_calibrators(conn, cal, min_films=4)
+    assert strict("KXRT-D4-50", "2026-09-20T14:00:00Z") is None
+
+
+def test_a_film_settling_late_is_not_known_until_it_settles(conn):
+    """Settled_at, not the scheduled Monday, decides when a result can be used."""
+    conn.execute(
+        "UPDATE markets SET settled_at = '2026-09-10T00:00:00Z' WHERE event_ticker = 'KXRT-D3'"
+    )
+    forecaster = raw_run(conn)
+    _, points = load_fit_points(conn, RUN)
+    cal = fit_calibrator(points, "isotonic", forecaster.version, RUN)
+    pick = backtest.forward_calibrators(conn, cal, min_films=1)
+    assert pick("KXRT-D4-50", "2026-09-09T14:00:00Z").fit_films == ["KXRT-D1", "KXRT-D2"]
+    assert "KXRT-D3" in pick("KXRT-D4-50", "2026-09-14T14:00:00Z").fit_films
 
 
 # --- Logged and used by the trader (rules 5 and 6) ---------------------------------
@@ -267,16 +304,16 @@ def test_cli_end_to_end(tmp_path, monkeypatch, capsys):
 
     with_cal = [*common, "--calibrator", version, "--model-dir", str(tmp_path / "cal")]
     backtest.main(with_cal)
-    backtest.main([*with_cal, "--calibrator-cv"])
+    backtest.main([*with_cal, "--calibrator-cv", "--cv-min-films", "1"])
     out = capsys.readouterr().out
     assert f"Calibration: {version}\n" in out
-    assert "4 leave-one-film-out folds" in out
+    assert "2 forward-in-time folds" in out
 
     with closing(get_connection(tmp_path / "rt.db")) as c:
         rows = c.execute(
             "SELECT m.event_ticker, p.calibrator_version FROM predictions p "
-            "JOIN markets m ON m.ticker = p.ticker WHERE p.calibrator_version LIKE '%-lofo-%'"
+            "JOIN markets m ON m.ticker = p.ticker WHERE p.calibrator_version LIKE '%-fwd%'"
         ).fetchall()
         runs = c.execute("SELECT COUNT(DISTINCT run_id) FROM predictions").fetchone()[0]
-    assert rows and all(v.endswith(f"-lofo-{event}") for event, v in rows)
+    assert {event for event, _ in rows} == {"KXRT-D3", "KXRT-D4"}  # D1, D2: nothing settled yet
     assert runs == 3  # raw, in-sample, cross-validated: never mixed in one run
