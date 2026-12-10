@@ -6,6 +6,7 @@ import pytest
 
 from rt_forecast.evaluation import (
     bootstrap_ci,
+    bootstrap_diff_ci,
     brier_score,
     calibration_table,
     log_loss,
@@ -79,3 +80,8 @@ def test_plot_calibration_writes_a_png(tmp_path):
 def test_bootstrap_is_repeatable():
     p, y, films = [0.9, 0.2, 0.6, 0.4], [1, 0, 0, 1], ["A", "A", "B", "C"]
     assert bootstrap_ci(brier_score, p, y, films) == bootstrap_ci(brier_score, p, y, films)
+
+
+def test_paired_bootstrap_difference_is_zero_for_identical_forecasts():
+    p, y, films = [0.9, 0.2, 0.6, 0.4], [1, 0, 0, 1], ["A", "A", "B", "C"]
+    assert bootstrap_diff_ci(brier_score, p, p, y, films) == (0.0, 0.0)

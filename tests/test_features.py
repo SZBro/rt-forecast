@@ -5,6 +5,7 @@ from contextlib import closing
 import pytest
 
 from rt_forecast.db.db import get_connection, init_db
+from rt_forecast.features.genres import genre_average
 from rt_forecast.features.people import director_average
 
 NOW = "2026-12-08T00:00:00Z"
@@ -146,3 +147,43 @@ def test_director_average_rejects_bad_timestamps(conn, as_of):
 
     with pytest.raises(ValueError):
         director_average(conn, target, as_of)
+
+
+def test_genre_average_excludes_future_films_and_counts_each_prior_film_once(conn):
+    previous_a = add_film(conn, "Previous A", "2020-03-04")
+    previous_b = add_film(conn, "Previous B", "2022-08-01")
+    target = add_film(conn, "Target", "2024-06-15")
+    future = add_film(conn, "Future", "2024-06-20")
+    unavailable = add_film(conn, "Not settled yet", "2023-05-01")
+
+    for film_id, genres in (
+        (previous_a, ("Drama", "Comedy")),
+        (previous_b, ("Comedy",)),
+        (target, ("Drama", "Comedy")),
+        (future, ("Drama",)),
+        (unavailable, ("Comedy",)),
+    ):
+        conn.executemany(
+            "INSERT INTO film_genres (film_id, genre) VALUES (?, ?)",
+            [(film_id, genre) for genre in genres],
+        )
+
+    add_market(conn, previous_a, "PREVA", "2020-03-10T00:00:00Z", 70, threshold=60)
+    add_market(conn, previous_a, "PREVA", "2020-03-10T00:00:00Z", 70, threshold=70)
+    add_market(conn, previous_b, "PREVB", "2022-08-10T00:00:00Z", 50)
+    add_market(conn, target, "TARGET", "2024-07-01T00:00:00Z", 0)
+    add_market(conn, future, "FUTURE", "2024-07-05T00:00:00Z", 100)
+    add_market(conn, unavailable, "LATE", "2024-07-11T00:00:00Z", 100)
+
+    assert genre_average(conn, target, "2024-07-10T00:00:00Z") == pytest.approx(60)
+
+
+@pytest.mark.parametrize(
+    "as_of",
+    [None, "2024-07-10", "2024-07-10T00:00:00+00:00", "2024-02-30T00:00:00Z"],
+)
+def test_genre_average_rejects_bad_timestamps(conn, as_of):
+    target = add_film(conn, "Target", "2024-06-15")
+
+    with pytest.raises(ValueError):
+        genre_average(conn, target, as_of)

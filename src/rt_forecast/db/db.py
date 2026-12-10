@@ -104,11 +104,7 @@ COLUMN_RENAMES: list[tuple[str, str, str]] = [
 def _rename_columns(conn: sqlite3.Connection) -> None:
     for table, old_column, new_column in COLUMN_RENAMES:
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
-        if old_column in existing and new_column in existing:
-            raise RuntimeError(
-                f"Cannot rename {table}.{old_column}: {table}.{new_column} already exists"
-            )
-        if old_column in existing:
+        if old_column in existing and new_column not in existing:
             conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old_column} TO {new_column}")
 
 
