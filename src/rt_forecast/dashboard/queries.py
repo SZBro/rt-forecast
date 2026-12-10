@@ -313,18 +313,28 @@ def backtest_summary(conn: sqlite3.Connection, run_id: str, with_ci: bool = True
                 "ci_hi": hi,
             }
         )
+    # Money spent comes from every filled trade, open positions included: film_rows()
+    # only counts settled trades' cost, which would understate what was spent.
+    trades = trades_for(conn, run_id)
+    trades["spent"] = trades["contracts"] * trades["fill_price"] + trades["fee"]
+    settled = trades["result"].notna()
+    spent_by_film = trades.groupby("event_ticker")["spent"].sum()
     film_df = pd.DataFrame([vars(f) for f in per_film])
-    spent = sum(f.cost + f.fees for f in per_film)
+    if len(film_df):
+        film_df["spent"] = film_df["event"].map(spent_by_film).fillna(0.0)
+    spent_settled = float(trades.loc[settled, "spent"].sum())
     pnl = sum(f.pnl for f in per_film)
     return {
         "brier": pd.DataFrame(brier),
         "films": film_df,
         "trades": sum(f.trades for f in per_film),
         "open_trades": sum(f.open_trades for f in per_film),
-        "fees": sum(f.fees for f in per_film),
-        "spent": spent,
-        "pnl": pnl,
-        "return_on_spent": pnl / spent if spent else None,
+        "fees": float(trades["fee"].sum()),
+        "spent": float(trades["spent"].sum()),  # all filled trades, open ones included
+        "spent_open": float(trades.loc[~settled, "spent"].sum()),
+        "pnl": pnl,  # settled trades only: open ones have no result yet
+        # P&L over the money behind it, so open positions don't dilute the return.
+        "return_on_spent": pnl / spent_settled if spent_settled else None,
     }
 
 
