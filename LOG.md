@@ -15,11 +15,47 @@ Entry format:
 
 ---
 
+## 2026-12-09: Test director feature edge cases
+- **What:** Added coverage that `director_average()` includes co-directors' history, ignores writer-role credits on either side of the match, and rejects malformed, non-UTC, invalid-calendar, and non-string `as_of` values.
+- **Why:** These cases protect correct role matching, shared-director coverage, and the feature's point-in-time input contract.
+- **Files:** `tests/test_features.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
+## 2026-12-09: Clarify director feature date precision
+- **What:** Reworded `director_average()`'s docstring to explain that year-only Wikidata dates are stored as January 1 and can make release ordering approximate; retained the settlement-availability cutoff.
+- **Why:** The feature uses stored dates directly and cannot verify Wikidata precision, while `settled_at <= as_of` still prevents using unavailable outcomes.
+- **Files:** `src/rt_forecast/features/people.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
+## 2026-12-09: Clarify settlement-value feature cutoff
+- **What:** Updated the `markets` schema comment to allow features to read `settlement_value` only when `settled_at <= as_of`; `result` remains evaluation-only.
+- **Why:** Past-film settlement scores are valid point-in-time feature inputs once the settlement is available.
+- **Files:** `src/rt_forecast/db/schema.sql`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-08: Prefer day-precision dates within the earliest year
 - **What:** The Wikidata query now finds each film's earliest release year from all date statements, then selects the earliest day-precision date within that year; if none exists, it retains the earliest imprecise date so the year is still imported without a fabricated full date. Added query and importer regression coverage for year-only and day-precision dates in the same year.
 - **Why:** Year-only Wikidata dates are represented as January 1 and could incorrectly win a timestamp `MIN`, causing films with a real date in that same year to lose their `release_date`.
 - **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`.
 - **Where:** `wikidata/v2`. By: Claude, requested by Chris.
+
+## 2026-12-08: No-look-ahead director feature
+- **What:** Added `director_average()` in `src/rt_forecast/features/people.py`. It averages settled Kalshi Tomatometer scores across a target film's directors' earlier films, includes only settlements available by `as_of`, and returns `None` when the target has no precise release date or eligible history. Added a regression test with duplicate markets, the target film, a later release, and an earlier film whose score settles after `as_of`. Existing split and market-baseline tests already cover walk-forward ordering and price cutoffs.
+- **Why:** Point-in-time director history must not leak the target film's result, later releases, or outcomes unavailable at prediction time.
+- **Files:** `src/rt_forecast/features/people.py`, `tests/test_features.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
+## 2026-12-08: Make Kaggle raw imports stable on rerun
+- **What:** The Kaggle importer now writes deterministic gzip archives with a zero mtime and skips replacing an existing archive when its compressed SHA-256 is unchanged. It keeps the first review per film/critic/outlet, skips later duplicates, and reports the skipped count. It reuses films matched by either `kaggle_id` or `rt_slug` and fills `release_date` from Kaggle only when empty, leaving `wide_release_date` unchanged. The schema migration preserves both date fields. Rerun tests verify unchanged database counts, exactly two raw-fetch rows, and hashes matching the saved files. Ruff formatted the changed Python files.
+- **Why:** Re-importing identical CSVs must not change saved raw data or create duplicate fetch records; repeated reviews should not inflate counts, and Kaggle imports must safely link existing Wikidata films without overwriting their release date or wide-release date.
+- **Files:** `src/rt_forecast/collectors/kaggle.py`, `src/rt_forecast/db/schema.sql`, `src/rt_forecast/db/db.py`, `tests/test_kaggle.py`, `tests/test_db.py`, `README.md`, `LOG.md`.
+- **Where:** `data/kaggle-import` (task #7). By: Claude, requested by Chris.
+
+## 2026-12-07: Correct Kaggle film metadata fields
+- **What:** The Kaggle importer no longer maps `production_company` into `films.distributor`; it stores `original_release_date` instead of `wide_release_date`. Added regression tests and clarified these field distinctions in the schema and README. The importer docstring notes Kaggle reviews get `first_seen_at` at import time and must be filtered by `published_date` for `as_of` queries. The raw CSV gzip/hash path streams data, the CLI reports newly created placeholder-title films, and the unnecessary `top_critic` exception handler was removed. Cleared 16,701 exact Kaggle production-company matches from the local database's `distributor` column (left 540 nonmatching values untouched), and migrated 16,546 dates from `wide_release_date` to `original_release_date`. Kept the separate Wikidata `release_date` and its values.
+- **Why:** The planned prior-model feature needs actual distributors, Kaggle's original release date should not be mislabeled as a wide-release date, and historical review filters must avoid using import time as publication time. Streaming also avoids loading the large CSVs and compressed copies into memory.
+- **Files:** `src/rt_forecast/collectors/kaggle.py`, `src/rt_forecast/db/db.py`, `src/rt_forecast/db/schema.sql`, `tests/test_kaggle.py`, `tests/test_db.py`, `README.md`, `LOG.md`; local ignored `data/rt.db`.
+- **Where:** `data/kaggle-import` (task #7). By: Claude, requested by Chris.
 
 ## 2026-12-07: Kalshi event title extraction
 - **What:** Added `rt-kalshi-titles` to fetch event-level Kalshi subtitles, store clean titles and event tickers in `kalshi_events`, infer Friday release dates from scheduled Monday settlements, and report title/date oddities for review. Raw event responses are saved and linked.
@@ -93,6 +129,12 @@ Entry format:
 - **Files:** `src/rt_forecast/models/updater.py`, `tests/test_updater.py`.
 - **Where:** `updater/v1` (task #20). By: Claude, design reviewed by Skyler.
 
+## 2026-12-02: Merge duplicate Kaggle reviews
+- **What:** Deduplicated the local critic-reviews CSV from 1,130,017 to 1,010,537 rows, removing 119,480 repeated rows. Matched nonblank reviews by film, critic, outlet, and case/whitespace-normalized text; blank-text rows were merged only when every column matched. Kept first-occurrence metadata on conflicts (9 groups had conflicting dates; one also had conflicting score and label), and retained the original compressed CSV unchanged under `data/raw/kaggle/`.
+- **Why:** Repeated reviews would otherwise inflate counts and bias review-based analyses.
+- **Files:** `data/kaggle-rotten-tomatoes/rotten_tomatoes_critic_reviews.csv` (local/ignored), `LOG.md`.
+- **Where:** `data/kaggle-import` (task #7). By: Claude, requested by Chris.
+- 
 ## 2026-12-02: Wikidata film metadata pull
 - **What:** Added `rt-backfill-wikidata --year YYYY`, with a per-year film query and batched director/writer queries scoped to those film QIDs. It saves gzipped raw responses and their SPARQL text, uses a descriptive User-Agent and paced/retried requests, commits completed film/credit batches so runs can resume, and loads film metadata, genres, people, and role links into SQLite. Added `films.release_date` with an upgrade migration.
 - **Why:** Collect Wikidata film metadata a year at a time without overloading WDQS or confusing a general release date with the project's wide-release date.
@@ -129,6 +171,12 @@ Entry format:
 - **Why:** Backtests need past prices, and the Week 2 go/no-go check needs Kalshi's settled score per film. A candle's `ts` is the **end** of its hour, the first moment its close was knowable (no look-ahead). Kalshi sends no candle for quiet hours, so backtests take the latest row at or before `as_of` and never interpolate. Some candles end after `close_at` (asks jump to 1.00), so backtests must not trade after close. Hourly only, under the existing `'candlestick'` source: no table rebuild on the server, daily can be rebuilt from hourly, and 1-minute data is about 60x the requests. Requests are chunked to 4000 candles because Kalshi refuses over 5000. Resume: each market starts from its newest saved candle, a settled market whose candles reach its close is skipped, and inserts use `ON CONFLICT DO NOTHING`. `settlement_value` is NULL when Kalshi's text isn't a plain number (one film says "Above 32"). Like `result`, only evaluation code may read it.
 - **Files:** `src/rt_forecast/collectors/kalshi_backfill.py` (new), `src/rt_forecast/collectors/kalshi.py`, `src/rt_forecast/collectors/kalshi_live.py`, `src/rt_forecast/db/schema.sql`, `src/rt_forecast/db/db.py`, `tests/test_kalshi_backfill.py`, `pyproject.toml`.
 - **Where:** `backfill/v1` (task #4). By: Claude.
+
+## 2026-11-20: Kaggle Rotten Tomatoes import (task #7)
+- **What:** Added `rt-import-kaggle` to download-site-independent CSV import plumbing, gzip and record both Kaggle CSVs in `raw_fetches`, map movie and review fields into `films`, `film_genres`, and `reviews`, normalize dates and Fresh/Rotten labels, and preserve duplicate Kaggle review keys with a row-number disambiguator. Recorded the Kaggle license as **CC0: Public Domain**.
+- **Why:** Historical labeled reviews are needed for baselines and backtests. The importer is rerunnable, source-tagged, and keeps raw gzipped copies under ignored `data/`.
+- **Files:** `src/rt_forecast/collectors/kaggle.py`, `tests/test_kaggle.py`, `pyproject.toml`, `README.md`, `LOG.md`.
+- **Where:** `data/kaggle-import` (task #7). By: Claude.
 
 ## 2026-11-17: Live collector v1 (task #5)
 - **What:** `rt-collect-once` snapshots every open KXRT market: best bid/ask **and the contracts resting at each** (from the order book), plus last price, volume and open interest, into `price_snapshots`. Each response is recorded in `raw_fetches` and linked from its snapshot. `rt-collect-loop --interval N` (default 15) repeats a pass at wall-clock-aligned ticks until stopped. `rt-collect-gaps` finds missing snapshot intervals per ticker and prints them merged into outages (`--per-ticker` for the full list); exits 1 if any. Proven with a real 70-min run at a 5-min interval on 2026-11-17: 145 markets, ~30 s per pass, 0 errors; the gap check caught both the deliberate 20-min kill (4 passes missed) and an unplanned 11-min pause (laptop lid closed mid-pass; the pass resumed and finished cleanly). Schema: `price_snapshots` gains `yes_bid_size`/`yes_ask_size`; `volume`/`open_interest` are now REAL (Kalshi sends fractional contracts). New `RT_RAW_DIR` setting; commands now read `.env` (nothing did before).

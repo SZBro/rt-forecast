@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS films (
                       CHECK (wide_release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     mpaa_rating       TEXT,
     runtime_min       INTEGER,
-    distributor       TEXT,
+    distributor       TEXT,  -- Actual distributor; not Kaggle's production_company.
     wikidata_qid      TEXT UNIQUE,
     rt_slug           TEXT UNIQUE, -- full Rotten Tomatoes path ID, e.g. 'm/title_slug'
     kaggle_id         TEXT UNIQUE,
@@ -99,7 +99,8 @@ CREATE INDEX IF NOT EXISTS idx_film_people_person
 -- One row per Kalshi contract (one threshold of one film's event).
 -- status/result/settled_at are updated in place as the market moves through
 -- open -> closed -> settled; the full API responses stay in raw_fetches.
--- Only evaluation code may read result and settlement_value (they are the answer).
+-- Only evaluation code may read result. Features may read settlement_value
+-- only when settled_at <= as_of.
 -- settlement_value is the Tomatometer Kalshi settled on (its expiration_value),
 -- NULL until settled or when Kalshi's text isn't a plain number.
 -- (Added after v1: db.py's MIGRATIONS adds it to databases created before.)
@@ -188,8 +189,8 @@ CREATE TABLE IF NOT EXISTS price_snapshots (
 --                   and for backtests over periods we were collecting.
 --   rt_counted_at:  when RT first counted it (first rt_snapshot showing it).
 -- Imported historical rows (source = 'kaggle') get first_seen_at = import
--- time, so backtests on those films must filter on published_date or
--- rt_counted_at instead, or every Kaggle review would be dropped.
+-- time, so historical as_of filtering must use published_date, not
+-- first_seen_at.
 --
 -- Unique key: RT counts one review per critic per film. The importer must
 -- normalise names and give nameless rows a stand-in critic_name (e.g. from
