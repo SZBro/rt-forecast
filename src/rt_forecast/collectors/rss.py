@@ -335,6 +335,14 @@ def normalize(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
+_LEADING_ARTICLE = re.compile(r"^(the|a|an) (?=\S)")
+
+
+def _strip_article(norm: str) -> str:
+    """Critics often drop a leading article ('Hunger Games: Sunrise...')."""
+    return _LEADING_ARTICLE.sub("", norm)
+
+
 def load_events(conn: sqlite3.Connection) -> list[Event]:
     """One entry per KXRT event, titled from Kalshi's market title."""
     events = []
@@ -345,8 +353,7 @@ def load_events(conn: sqlite3.Connection) -> list[Event]:
            GROUP BY event_ticker"""
     ):
         title = re.sub(r"\s*Rotten Tomatoes score\??\s*$", "", row["title"], flags=re.I).strip()
-        # Critics often drop a leading article ('Hunger Games: Sunrise...').
-        norm = re.sub(r"^(the|a|an) (?=\S)", "", normalize(title))
+        norm = _strip_article(normalize(title))
         if norm:
             close = datetime.strptime(row["close_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             events.append(Event(row["event_ticker"], title, norm, close))
@@ -365,7 +372,9 @@ def _short_title_ok(event: Event, headline: str) -> bool:
     quoted = re.search(
         r"[\"'‘’“”]\s*" + re.escape(event.title) + r"\s*[\"'‘’“”.,!?]", headline, re.I
     )
-    return bool(quoted) or normalize(headline).startswith(event.norm + " ")
+    # The event's article was stripped in load_events, so strip the headline's too:
+    # "The Ring Review" must still lead with "ring".
+    return bool(quoted) or _strip_article(normalize(headline)).startswith(event.norm + " ")
 
 
 def match_events(
