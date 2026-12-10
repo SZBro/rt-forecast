@@ -30,6 +30,7 @@ rt-compare-forecast = "rt_forecast.compare_forecast:main"
 rt-sim-trade = "rt_forecast.trading.cli:main"
 rt-backtest = "rt_forecast.backtest:main"
 rt-calibrate = "rt_forecast.calibration:main"
+rt-gate = "rt_forecast.trading.gate:main"
 rt-dashboard = "rt_forecast.dashboard:main"
 
 # Makes `src/rt_forecast` an installable package, so `import rt_forecast`

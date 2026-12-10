@@ -125,6 +125,18 @@ and distributor) are preserved; Wikidata fills only missing values. The chosen
 release year/date are refreshed on every import so precision corrections take
 effect.
 
+## No proven edge, no trade
+
+The trader only trades in horizon buckets (7d / 3d / 24h before settlement)
+where the model's out-of-sample dev Brier beat the market's on the same rows,
+by at least 0.01 and with a 90% film-level CI below zero. The gate is built
+from a dev backtest run and frozen as `data/models/gates/<version>.json`.
+
+```bash
+uv run rt-gate --run-id bt-dev-...                  # raw run, or an --calibrator-cv run
+uv run rt-backtest --gate gate-v1-XXXX              # blocked decisions are logged as 'gated'
+```
+
 ## Dashboard
 
 A Streamlit page with four views: an overview with the headline result, each

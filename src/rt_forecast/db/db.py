@@ -85,6 +85,8 @@ MIGRATIONS: list[tuple[str, str, str]] = [
         "TEXT CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
     ),
     ("predictions", "calibrator_version", "TEXT"),
+    ("predictions", "gate_version", "TEXT"),
+    ("predictions", "gate_reason", "TEXT"),
 ]
 
 
