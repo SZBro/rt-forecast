@@ -133,7 +133,7 @@ def test_an_in_sample_calibrated_run_is_refused(conn):
     forecaster = PriorOnly(n_sims=2000)
     trader = SimTrader(conn, CFG, "bt-cal", forecaster.version)
     points = backtest.timeline(conn, events_in(conn, "dev"), HOURS)
-    backtest.replay(conn, trader, forecaster, points, lambda _t: cal)
+    backtest.replay(conn, trader, forecaster, points, lambda _t, _a: cal)
     with pytest.raises(ValueError, match="in-sample"):
         build_gate(conn, "bt-cal")
 
@@ -144,12 +144,26 @@ def test_a_cross_validated_run_gives_a_gate_for_its_base_calibrator(conn):
     forecaster = PriorOnly(n_sims=2000)
     trader = SimTrader(conn, CFG, "bt-cv", forecaster.version)
     tl = backtest.timeline(conn, events_in(conn, "dev"), HOURS)
-    backtest.replay(conn, trader, forecaster, tl, backtest.lofo_calibrators(conn, cal))
+    cv = backtest.forward_calibrators(conn, cal, min_films=1)
+    backtest.replay(conn, trader, forecaster, tl, cv)
     g = build_gate(conn, "bt-cv", LOOSE)
     assert g.calibrator_version == cal.version
-    check_compatible(g, forecaster.version, f"{cal.version}-lofo-KXRT-D1")  # a fold: fine
+    fold = cv("KXRT-D4-50", "2026-09-14T14:00:00Z")
+    check_compatible(g, forecaster.version, fold.version)  # a fold: fine
+    check_compatible(g, forecaster.version, None, warmup=True)  # forward warm-up: fine
     with pytest.raises(ValueError, match="calibrator"):
         check_compatible(g, forecaster.version, None)
+    # The same gate replays the forward run, raw warm-up included.
+    gated = SimTrader(conn, CFG, "bt-cv-gated", forecaster.version)
+    backtest.replay(conn, gated, forecaster, tl, cv, g)
+
+
+def test_a_leave_one_film_out_run_is_refused(conn):
+    """Its folds learned from films that settled later (#59 review)."""
+    trader = SimTrader(conn, CFG, "bt-lofo", "prior-only-v1-test")
+    trader.step("KXRT-D1-50", "2026-08-17T14:00:00Z", 0.6, 0.55, "cal-iso-v1-x-lofo-KXRT-D2")
+    with pytest.raises(ValueError, match="settled later"):
+        build_gate(conn, "bt-lofo")
 
 
 def test_gate_must_match_the_model(conn):

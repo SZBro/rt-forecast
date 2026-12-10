@@ -9,9 +9,12 @@ the price by more than a margin. That assumes our probability is at least as
 good as the price. The gate checks that assumption first, on evidence:
 
 1. Take a dev backtest run whose numbers are out of sample: either raw (the
-   forecaster was never fit on dev) or calibrated with leave-one-film-out folds
-   (rt-backtest --calibrator-cv). An in-sample calibrated run is refused: its
-   Brier flatters itself (0.032 in-sample gain vs 0.005 cross-validated in #37).
+   forecaster was never fit on dev) or calibrated forward in time
+   (rt-backtest --calibrator-cv: each decision's calibrator saw only films
+   settled before it; the first few decisions, before enough films settled, are
+   raw). An in-sample calibrated run is refused: its Brier flatters itself
+   (0.032 in-sample gain vs 0.005 cross-validated in #37). So is an older
+   leave-one-film-out run: its folds learned from films that settled later.
 2. Split its scored predictions into horizon buckets by hours to scheduled
    settlement (the same 7d / 3d / 24h as the reports).
 3. In each bucket, compare our Brier with the market's on the SAME rows, with a
@@ -40,6 +43,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
@@ -146,8 +150,8 @@ def _parse(ts: str) -> datetime:
 
 
 def base_calibrator(version: str | None) -> str | None:
-    """'cal-iso-v1-X-lofo-KXRT-Y' -> 'cal-iso-v1-X': a fold is the same recipe."""
-    return version.split("-lofo-")[0] if version else None
+    """'cal-iso-v1-X-fwd6-ab12cd' -> 'cal-iso-v1-X': a fold is the same recipe."""
+    return re.sub(r"-(fwd\d+-[0-9a-f]+|lofo-.*)$", "", version) if version else None
 
 
 # --- Building ---------------------------------------------------------------------
@@ -182,12 +186,18 @@ def _check_run(conn: sqlite3.Connection, run_id: str) -> tuple[str, str | None]:
     cals = {r[2] for r in rows}
     if cals == {None}:
         return rows[0][1], None
-    if None in cals or any("-lofo-" not in c for c in cals):
+    folds = {c for c in cals if c is not None}  # None here = forward run's raw warm-up
+    if any("-lofo-" in c for c in folds):
+        raise ValueError(
+            f"{run_id} used leave-one-film-out folds, which learned from films that "
+            "settled later: rerun rt-backtest --calibrator-cv (forward in time)"
+        )
+    if any("-fwd" not in c for c in folds):
         raise ValueError(
             f"{run_id} is calibrated in-sample (its Brier flatters itself): "
             "build the gate from an rt-backtest --calibrator-cv run"
         )
-    bases = {base_calibrator(c) for c in cals}
+    bases = {base_calibrator(c) for c in folds}
     if len(bases) != 1:
         raise ValueError(f"{run_id} mixes calibrators: {sorted(bases)}")
     return rows[0][1], bases.pop()
@@ -302,12 +312,20 @@ def load_gate(version: str, directory: Path | None = None) -> Gate:
     return gate
 
 
-def check_compatible(gate: Gate, model_version: str, calibrator_version: str | None) -> None:
-    """A gate measured one model + calibrator; using it on another would be borrowed evidence."""
+def check_compatible(
+    gate: Gate, model_version: str, calibrator_version: str | None, warmup: bool = False
+) -> None:
+    """A gate measured one model + calibrator; using it on another would be borrowed evidence.
+
+    warmup (backtest only): a forward-in-time replay trades raw until enough
+    films have settled, and the gate was measured on that same mix.
+    """
     if gate.model_version != model_version:
         raise ValueError(
             f"gate {gate.version} measured {gate.model_version!r}, not {model_version!r}"
         )
+    if warmup and calibrator_version is None:
+        return
     if gate.calibrator_version != base_calibrator(calibrator_version):
         raise ValueError(
             f"gate {gate.version} measured calibrator {gate.calibrator_version!r}, "

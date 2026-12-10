@@ -1,6 +1,6 @@
 # Results so far (draft for the final report, #45)
 
-*Draft of December 9, 2026. All numbers are from the 20 **dev** films, from actual
+*Draft of December 9, 2026 (backtest numbers updated Dec 10). All numbers are from the 20 **dev** films, from actual
 runs on our local database. The test set has not been touched (see the last
 section). Times in tables are hours before Kalshi's scheduled settlement.*
 
@@ -59,7 +59,12 @@ models, a LightGBM prior from film features (#36) and the review classifier
 
 **Calibration.** Isotonic and Platt calibrators fit on dev predictions only,
 frozen as versioned files. Scored three ways: in-sample (fit and scored on the
-same rows), leave-one-film-out, and forward in time.
+same rows), leave-one-film-out, and forward in time. Leave-one-film-out is
+only a diagnostic: to score an August film it trains on films that settled in
+October, which a real trader couldn't know. The backtest therefore calibrates
+**forward in time**: at each decision, the calibrator is refit on only the
+films whose results were already in (real settlement time), and until 5 films
+have settled the trader uses the raw probability.
 
 **The simulated trader.** Buys YES at the ask or NO at 1 − bid, pays Kalshi's
 taker fee (0.07 × C × P × (1 − P), rounded up to the cent), and trades only if
@@ -109,7 +114,8 @@ don't. On "contested" markets (price between 5% and 95%) at 7 days, ours is
 
 In-sample, isotonic looks like a solid gain. Scored on films it never saw, the
 gain is about one-sixth as big and the interval includes zero. Forward in
-time, it's slightly worse than no calibration. A blend of our forecast with
+time, the only scheme a trader could actually have used, it's slightly worse
+than no calibration. A blend of our forecast with
 the market price scores the same as the market alone (0.051), so our forecast
 adds nothing to the price.
 
@@ -119,17 +125,23 @@ adds nothing to the price.
 |---|---|---|---|---|
 | Raw prior-only | 653 | $1,899.00 | −$679.00 | −35.8% |
 | Isotonic, in-sample (flattering) | 634 | $1,580.10 | −$159.10 | −10.1% |
-| Isotonic, cross-validated | 632 | $1,578.54 | −$278.54 | −17.6% |
+| Isotonic, forward in time (honest) | 621 | $1,724.69 | −$507.69 | −29.4% |
 | Platt, in-sample (flattering) | 653 | $1,407.27 | −$313.27 | −22.3% |
-| Platt, cross-validated | 652 | $1,440.10 | −$440.10 | −30.6% |
+| Platt, forward in time (honest) | 652 | $1,592.61 | −$549.61 | −34.5% |
 | Raw + gate `gate-v1-60b42a10` | **0** | $0 | **$0** | n/a |
-| Isotonic cross-validated + gate `gate-v1-771a4c85` | **0** | $0 | **$0** | n/a |
+| Isotonic forward in time + gate `gate-v1-d933a368` | **0** | $0 | **$0** | n/a |
+
+An earlier draft used leave-one-film-out folds here and showed −$278.54
+(isotonic) and −$440.10 (Platt). Chris caught in review that those folds
+learned from films settling later; the honest forward-in-time numbers are
+about $230 and $110 worse. (Brier: isotonic 0.263, Platt 0.264, vs raw 0.255.)
 
 Every ungated version loses money. Calibration loses less mainly because it
 pulls forecasts toward the middle, so bets get smaller, not better. With the
 gate, the trader sits out completely: none of the three horizon buckets comes
-close to the rule (the model is worse than the market by 0.105 to 0.254 Brier,
-not better by 0.01). All 909 forecasts are still logged, marked "gated".
+close to the rule (the model is worse than the market by 0.105 to 0.255 Brier,
+not better by 0.01). The Platt forward-in-time gate (`gate-v1-33204e87`) is
+closed everywhere too. All 909 forecasts are still logged, marked "gated".
 
 ### 4d. Live job
 
@@ -143,9 +155,12 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
 ## 5. Lessons
 
 1. **In-sample evaluation inflates gains.** Isotonic calibration's Brier gain
-   was 0.032 in-sample and 0.005 out of sample. Its P&L was −$159 in-sample
-   and −$279 out of sample. Every number we report is cross-validated by film,
-   and the in-sample numbers are shown only to make this point.
+   was 0.032 in-sample and 0.005 leave-one-film-out. Its P&L was −$159
+   in-sample, −$279 leave-one-film-out and −$508 forward in time. Look-ahead
+   can hide in the validation scheme itself: leave-one-film-out never sees
+   the film being scored, but it does see later films. Every backtest number
+   we report is forward in time, and the others are shown only to make this
+   point.
 2. **A trader should abstain without a proven edge.** The trading rule
    assumes our probability is at least as good as the price. Without checking
    that, a confident but uninformed model makes hundreds of trades and loses

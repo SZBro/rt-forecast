@@ -159,8 +159,8 @@ We make our own probability for the same question and compare the two:
   fees, and holds until the result comes in.
 - **Runs**: *raw* is the model's own probability. *Calibrated* runs adjust it to how often
   YES really happened. *In-sample* rows were tuned and scored on the same films, so they
-  look better than they really are. Trust the *leave-one-film-out* rows: each film is scored
-  by a version tuned without that film.
+  look better than they really are. Trust the *forward in time* rows: each decision is
+  scored by a version tuned only on films whose results were already known then.
 
 **The bottom line so far:** our first model only knows the threshold, not the film
 (no reviews yet), while the market sees the reviews as they come in. So the market wins
@@ -241,7 +241,7 @@ baseline. The pipeline is what matters: later models plug into it, with no look-
         st.caption(
             "Green = good for us (money made, or our Brier lower than the market's); "
             "red = bad. In-sample calibration is tuned and scored on the same films, so it "
-            "flatters itself; trust the leave-one-film-out rows."
+            "flatters itself; trust the forward-in-time rows."
         )
 
 # --- Film ----------------------------------------------------------------------------------
@@ -549,8 +549,8 @@ Dots **on the dashed diagonal** = well calibrated. **Below** it = overconfident
 The **blue (market)** dots sit close to the diagonal: Kalshi prices are well calibrated.
 Ours wander around the middle, because the model doesn't know which film is which.
 Calibration can move our dots toward the diagonal, but it can't add knowledge, so the
-Brier score barely improves out of sample. For the honest curve, pick a
-**leave-one-film-out** run in the sidebar. Its teal line jumps around because 20 films
+Brier score doesn't improve out of sample. For the honest curve, pick a
+**forward in time** run in the sidebar. Its teal line jumps around because 20 films
 is a small sample.
 """
     )

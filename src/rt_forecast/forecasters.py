@@ -93,6 +93,7 @@ def forecast_and_trade(
     as_of: str,
     calibrator: Calibrator | None = None,
     gate: Gate | None = None,
+    warmup: bool = False,
 ) -> StepResult:
     """Forecast one market at as_of, log it, and maybe record a simulated trade.
 
@@ -102,7 +103,9 @@ def forecast_and_trade(
 
     With a gate (trading/gate.py), a market whose horizon bucket has no proven
     edge on dev is logged with the gate's reason and never traded. The gate
-    must have been measured on this forecaster and calibrator.
+    must have been measured on this forecaster and calibrator. `warmup` is for
+    the backtest's forward-in-time replay only: no fold exists yet, so this
+    decision is raw (see gate.check_compatible).
     """
     if trader.model_version != forecaster.version:
         # Rule 5: the logged model_version must be the model that made the number.
@@ -117,7 +120,8 @@ def forecast_and_trade(
         )
     gate_version = gate_reason = None
     if gate is not None:
-        check_compatible(gate, forecaster.version, calibrator.version if calibrator else None)
+        cal_version = calibrator.version if calibrator else None
+        check_compatible(gate, forecaster.version, cal_version, warmup)
         gate_version, gate_reason = gate.version, gate.check(trader.conn, ticker, as_of).reason
 
     p = forecaster.prob(trader.conn, ticker, as_of)

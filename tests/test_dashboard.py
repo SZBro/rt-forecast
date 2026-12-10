@@ -224,8 +224,12 @@ def test_brier_by_horizon(conn):
 def test_calibration_labels():
     assert q.calibration_label([]) == "raw (no calibration)"
     assert q.calibration_label(["cal-iso-v1-abc"]) == "isotonic cal-iso-v1-abc (in-sample)"
-    folds = ["cal-platt-v1-x-lofo-KXRT-A", "cal-platt-v1-x-lofo-KXRT-B"]
-    assert q.calibration_label(folds) == "Platt cal-platt-v1-x (leave-one-film-out, 2 folds)"
+    folds = ["cal-platt-v1-x-fwd5-abc123", "cal-platt-v1-x-fwd6-def456"]
+    assert q.calibration_label(folds) == "Platt cal-platt-v1-x (forward in time, 2 folds)"
+    old = ["cal-platt-v1-x-lofo-KXRT-A", "cal-platt-v1-x-lofo-KXRT-B"]
+    assert q.calibration_label(old) == (
+        "Platt cal-platt-v1-x (leave-one-film-out, 2 folds: uses later films)"
+    )
 
 
 # --- Calibration view -------------------------------------------------------------------

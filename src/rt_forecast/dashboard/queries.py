@@ -223,14 +223,22 @@ def trades_for(conn: sqlite3.Connection, run_id: str, ticker: str | None = None)
 
 
 def calibration_label(versions: list[str]) -> str:
-    """How a run was calibrated, in words: raw, one frozen calibrator, or LOFO folds."""
+    """How a run was calibrated, in words: raw, one frozen calibrator, or cross-validated folds.
+
+    Forward-in-time folds (-fwd) are the honest backtest (#59 review). Older
+    leave-one-film-out runs (-lofo-) learned from films that settled later, so
+    their label says so.
+    """
     if not versions:
         return "raw (no calibration)"
     method = "isotonic" if "-iso-" in versions[0] else "Platt" if "-platt-" in versions[0] else ""
-    base = versions[0].split("-lofo-")[0]
-    if len(versions) == 1 and "-lofo-" not in versions[0]:
-        return f"{method} {base} (in-sample)".strip()
-    return f"{method} {base} (leave-one-film-out, {len(versions)} folds)".strip()
+    base = versions[0].split("-lofo-")[0].split("-fwd")[0]
+    n = len(versions)
+    if "-fwd" in versions[0]:
+        return f"{method} {base} (forward in time, {n} folds)".strip()
+    if "-lofo-" in versions[0]:
+        return f"{method} {base} (leave-one-film-out, {n} folds: uses later films)".strip()
+    return f"{method} {base} (in-sample)".strip()
 
 
 def runs(conn: sqlite3.Connection, show_test: bool = False) -> pd.DataFrame:
