@@ -99,7 +99,8 @@ CREATE INDEX IF NOT EXISTS idx_film_people_person
 -- One row per Kalshi contract (one threshold of one film's event).
 -- status/result/settled_at are updated in place as the market moves through
 -- open -> closed -> settled; the full API responses stay in raw_fetches.
--- Only evaluation code may read result and settlement_value (they are the answer).
+-- Only evaluation code may read result. Features may read settlement_value
+-- only when settled_at <= as_of.
 -- settlement_value is the Tomatometer Kalshi settled on (its expiration_value),
 -- NULL until settled or when Kalshi's text isn't a plain number.
 -- (Added after v1: db.py's MIGRATIONS adds it to databases created before.)

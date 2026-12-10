@@ -12,10 +12,11 @@ _UTC_ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 def director_average(conn: sqlite3.Connection, film_id: int, as_of: str) -> float | None:
     """Average settled Tomatometer score for a film's directors' earlier films.
 
-    Films need a precise Wikidata release date earlier than the target film.
-    A score is included only once its Kalshi settlement was available by
-    ``as_of``. Returns ``None`` when the target has no precise release date or
-    no eligible director history.
+    Uses stored Wikidata release dates to identify earlier films. Year-only
+    dates are currently stored as January 1, so their ordering may be
+    approximate. A score is included only once its Kalshi settlement was
+    available by ``as_of``. Returns ``None`` when the target has no stored
+    release date or no eligible director history.
     """
     if not isinstance(as_of, str) or not _UTC_ISO.fullmatch(as_of):
         raise ValueError(f"expected a UTC timestamp like '2026-08-24T14:00:00Z', got {as_of!r}")

@@ -73,3 +73,76 @@ def test_director_average_excludes_target_future_releases_and_unavailable_scores
     add_market(conn, unavailable, "LATE", "2024-07-11T00:00:00Z", 100)
 
     assert director_average(conn, target, "2024-07-10T00:00:00Z") == pytest.approx(70)
+
+
+def test_director_average_includes_co_directors(conn):
+    directors = [
+        conn.execute(
+            "INSERT INTO people (name, created_at) VALUES (?, ?)",
+            (name, NOW),
+        ).lastrowid
+        for name in ("Director A", "Director B")
+    ]
+    previous_a = add_film(conn, "Previous A", "2020-03-04")
+    previous_b = add_film(conn, "Previous B", "2022-08-01")
+    target = add_film(conn, "Target", "2024-06-15")
+
+    for film_id, director in (
+        (previous_a, directors[0]),
+        (previous_b, directors[1]),
+        (target, directors[0]),
+        (target, directors[1]),
+    ):
+        conn.execute(
+            "INSERT INTO film_people (film_id, person_id, role) VALUES (?, ?, 'director')",
+            (film_id, director),
+        )
+
+    add_market(conn, previous_a, "PREVA", "2020-03-10T00:00:00Z", 80)
+    add_market(conn, previous_b, "PREVB", "2022-08-10T00:00:00Z", 60)
+
+    assert director_average(conn, target, "2024-07-10T00:00:00Z") == pytest.approx(70)
+
+
+def test_director_average_ignores_writer_credits(conn):
+    director = conn.execute(
+        "INSERT INTO people (name, created_at) VALUES ('Director', ?)",
+        (NOW,),
+    ).lastrowid
+    writer = conn.execute(
+        "INSERT INTO people (name, created_at) VALUES ('Writer', ?)",
+        (NOW,),
+    ).lastrowid
+    previous = add_film(conn, "Previous", "2020-03-04")
+    writer_credit_only = add_film(conn, "Writer credit only", "2021-03-04")
+    director_credit_only = add_film(conn, "Director credit only", "2022-03-04")
+    target = add_film(conn, "Target", "2024-06-15")
+
+    credits = (
+        (previous, director, "director"),
+        (writer_credit_only, director, "writer"),
+        (director_credit_only, writer, "director"),
+        (target, director, "director"),
+        (target, writer, "writer"),
+    )
+    conn.executemany(
+        "INSERT INTO film_people (film_id, person_id, role) VALUES (?, ?, ?)",
+        credits,
+    )
+
+    add_market(conn, previous, "PREV", "2020-03-10T00:00:00Z", 80)
+    add_market(conn, writer_credit_only, "WRITER", "2021-03-10T00:00:00Z", 0)
+    add_market(conn, director_credit_only, "DIRECTOR", "2022-03-10T00:00:00Z", 0)
+
+    assert director_average(conn, target, "2024-07-10T00:00:00Z") == pytest.approx(80)
+
+
+@pytest.mark.parametrize(
+    "as_of",
+    [None, "2024-07-10", "2024-07-10T00:00:00+00:00", "2024-02-30T00:00:00Z"],
+)
+def test_director_average_rejects_bad_timestamps(conn, as_of):
+    target = add_film(conn, "Target", "2024-06-15")
+
+    with pytest.raises(ValueError):
+        director_average(conn, target, as_of)
