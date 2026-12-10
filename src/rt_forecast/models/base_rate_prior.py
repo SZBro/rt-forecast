@@ -11,17 +11,23 @@ the updater's own predictive distribution to their mean and variance:
     mean     m = average of s_i / 100                       -> prior p = m
     variance v = sample variance of s_i / 100
 
-With zero reviews, the updater's final score is Beta-Binomial(N, alpha, beta) / N
-with alpha + beta = strength. Its variance is
+With zero reviews, the updater's final score is K / N, where q ~ Beta(alpha, beta)
+with alpha + beta = strength, K ~ Binomial(N, q), and N is the final review count.
+Given N its variance is Var(q) + E[q (1 - q)] / N, and averaging over N gives
 
-    m (1 - m) / N * (N + strength) / (1 + strength)
+    m (1 - m) / (1 + strength) * (1 + strength * E[1/N])
 
 so setting that equal to v and writing c = m (1 - m) / v gives
 
-    strength = N (c - 1) / (N - c)
+    strength = (c - 1) / (1 - c * E[1/N])
 
-For large N this is the plain Beta answer, c - 1. N only matters a little,
-through the binomial noise of a finite review count (see DEFAULT_N_FINAL).
+E[1/N] is taken under the same N distribution the updater samples with zero
+reviews (lognormal with mean n_final and sd n_final_sd, rounded, at least 1;
+see updater._draw_n_final). With a known N it is 1/N, and the formula becomes
+N (c - 1) / (N - c). With a random N, E[1/N] is larger than 1/E[N] (Jensen),
+so the fitted strength is a little higher. For large N this is the plain Beta
+answer, c - 1. N only matters a little, through the binomial noise of a finite
+review count (see DEFAULT_N_FINAL).
 
 No look-ahead. A film's final score only counts once Kalshi posted its result
 (settled_at <= as_of), not when it was scheduled: the last train films were
@@ -33,8 +39,10 @@ films that already settled, which is exactly what training data is.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 
@@ -105,11 +113,34 @@ def fit_base_rate_prior(
     if c <= 1:
         # More spread than a Beta allows (scores piled at 0 and 100).
         raise ValueError(f"scores are too spread out for a Beta prior (c = {c:.2f})")
-    if c >= n_final:
+    inv_n = mean_inverse_n(n_final, n_final_sd)
+    if c * inv_n >= 1:
         # Less spread than review-count noise alone would cause.
         raise ValueError(f"scores are too tightly bunched for n_final = {n_final} (c = {c:.1f})")
-    strength = n_final * (c - 1) / (n_final - c)
+    strength = (c - 1) / (1 - c * inv_n)
     return Prior(p=m, strength=strength, n_final=n_final, n_final_sd=n_final_sd, as_of=as_of)
+
+
+def mean_inverse_n(n_final: float, n_final_sd: float, grid: int = 20_000) -> float:
+    """E[1/N] for the final review count the updater samples with zero reviews.
+
+    Matches updater._draw_n_final at n_so_far = 0: a known N when n_final_sd == 0,
+    otherwise lognormal(mean n_final, sd n_final_sd) conditioned on X > 0.5 and
+    rounded (so N >= 1). Computed on an evenly spaced quantile grid instead of by
+    simulation, so the fitted prior is deterministic.
+    """
+    if n_final_sd == 0:
+        return 1 / max(round(n_final), 1)
+    sigma = math.sqrt(math.log(1 + (n_final_sd / n_final) ** 2))
+    mu = math.log(n_final) - sigma**2 / 2
+    z = NormalDist()
+    tail_start = z.cdf((math.log(0.5) - mu) / sigma)  # P(X <= 0.5), excluded
+    total = 0.0
+    for i in range(grid):
+        u = tail_start + (1 - tail_start) * (i + 0.5) / grid
+        n = max(round(math.exp(mu + sigma * z.inv_cdf(u))), 1)
+        total += 1 / n
+    return total / grid
 
 
 def base_rate_prior(
