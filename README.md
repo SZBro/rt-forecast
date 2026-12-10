@@ -50,9 +50,12 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 |---|---|
 | Kalshi API (public market data) | Markets, thresholds, settlement times, price history, order books |
 | Wikidata (SPARQL, CC0) | Film metadata and links between people and films |
-| Kaggle Rotten Tomatoes dataset | Historical critic reviews with labels (up to about 2020) |
+| Kaggle Rotten Tomatoes dataset | Historical critic reviews with labels (up to about 2020). Dataset: [`stefanoleone992/rotten-tomatoes-movies-and-critic-reviews-dataset`](https://www.kaggle.com/datasets/stefanoleone992/rotten-tomatoes-movies-and-critic-reviews-dataset). License shown by Kaggle: **CC0: Public Domain**. |
 | Rotten Tomatoes pages | Recent reviews and live scores |
 | Critic outlet RSS feeds | Full review text, often before Rotten Tomatoes adds it |
+
+Kaggle's `production_company` field is not a distributor and is not used to populate `films.distributor`.
+Kaggle's `original_release_date` fills `films.release_date` only when that field is empty; it does not change `films.wide_release_date`. Existing Wikidata release dates are preserved.
 
 Data files are not committed to this repo. The collectors rebuild them.
 
@@ -84,6 +87,15 @@ uv run ruff format .    # auto-format
 Adding a package: `uv add <name>` (or `uv add --dev <name>` for dev tools), then commit both `pyproject.toml` and `uv.lock`. After pulling someone else's changes, run `uv sync` again.
 
 Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tests in `tests/`. Data is written to `data/` (not committed).
+
+## Kalshi Backfill
+
+After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch each event's
+clean Kalshi subtitle and save it with its event ticker in `kalshi_events`.
+Kalshi does not include release dates in event metadata, so `release_date` is
+inferred as the Friday three days before the scheduled Monday settlement; the
+method is recorded in the table, and unusual titles or settlement dates are
+listed for review. Use `--event KXRT-RES` to process one event.
 
 ## Wikidata film metadata
 
