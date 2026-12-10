@@ -28,9 +28,10 @@ review as a coin flip with an unknown chance q of landing Fresh.
 
 Settlement outcome check (2026-12-08 database): all 1,566 settled contracts
 with numeric settlement values agree with YES iff score > threshold; all 50
-contracts where score equalled threshold settled NO. Fifteen finalized Scream 7
-contracts have Kalshi's nonnumeric expiration_value "Above 32", so the full
-settled-market check remains incomplete.
+contracts where score equalled threshold settled NO. Scream 7's 15 contracts
+are consistent with a score of 33–35: SCR-32 settled YES and SCR-35 settled NO.
+Its exact score remains unknown (`settlement_value` stays NULL), so exclude it
+from analyses requiring exact scores.
 
 Kaggle rounding check: nearest, half up, matches all 17,389 films whose
 nonzero Fresh/Rotten counts sum to tomatometer_count. The score is rounded
