@@ -1,0 +1,194 @@
+# Results so far (draft for the final report, #45)
+
+*Draft of December 9, 2026. All numbers are from the 20 **dev** films, from actual
+runs on our local database. The test set has not been touched (see the last
+section). Times in tables are hours before Kalshi's scheduled settlement.*
+
+## 1. The question
+
+Kalshi runs prediction markets on a film's final Rotten Tomatoes Tomatometer
+score (series `KXRT`): "Will *Film X* score above 80?" Each market pays $1 if
+the score the Monday after wide release (10:00 AM ET) is strictly above the
+threshold. A market's price works like the crowd's probability.
+
+**Can our own model give better probabilities than the market's price, and
+would a careful trader have made money from the difference?** We answer with
+honest backtests first, then a simulated trader on live prices. It is all
+simulated: Kalshi is not available in our state, so we only read public market
+data and never open an account or place an order.
+
+## 2. Data, and its limits
+
+| Source | What we use it for | Limits |
+|---|---|---|
+| Kalshi public market data (read-only) | Every KXRT market, hourly price candles, live order books every 15 minutes, and each market's result and final score (`settlement_value`) | 95 films settled between Jan 26 and Nov 23, 2026. Candles have no order-book sizes, so backtests have to assume a depth (25 contracts). |
+| Wikidata (CC0) | Film metadata: release dates, people, genres | Coverage varies by film. |
+| Kaggle Rotten Tomatoes dataset | Historical reviews, for training and replaying review timelines | Ends about 2020, so it doesn't cover any Kalshi film. |
+| Critic RSS feeds | Live reviews, to be labeled by our own classifier (#38, #46) | Only two feeds (/Film and NPR) have terms that allow automated use. Most outlets ban bots or machine-learning use. NPR content may be classified but never used for training. |
+
+What we chose **not** to use: we don't scrape Rotten Tomatoes. Its robots.txt
+allows it, but its Terms of Use ban robots, scrapers and data mining, and the
+terms win. So we never see the live Tomatometer. Final scores come from
+Kalshi's own settlement, and live review counts will come from RSS plus our
+classifier.
+
+**Splits (by film and by time, never random).** Train is films settling
+before Aug 18 (58 films), dev is Aug 18 to Oct 12 (20 films), and test is Oct 13
+to Nov 23 (17 films). Anything later is "live". One module (`splits.py`) decides
+this for every script.
+
+## 3. Method
+
+**No look-ahead.** Every forecast takes an `as_of` time and may only read data
+from before it: the market's terms, prices at or before `as_of`, and training
+films whose results had been *posted* by then. Tests check this by adding
+wild prices after every decision point, and by flipping every dev result,
+and confirming that no decision changes.
+
+**One code path.** The backtest replays history through the same function the
+live job calls (`forecast_and_trade`). It decides each market at 7 days,
+3 days and 24 hours before scheduled settlement. The live job (#41) uses the
+same decision points.
+
+**The forecast (so far).** The only model ready is a *prior-only* forecast: a
+base rate learned from train films (average score about 68%) put through our
+Beta-Binomial updater with zero reviews. **It gives every film the same
+forecast**: it knows the threshold but nothing about the film. The real
+models, a LightGBM prior from film features (#36) and the review classifier
+(#38), are not done yet.
+
+**Calibration.** Isotonic and Platt calibrators fit on dev predictions only,
+frozen as versioned files. Scored three ways: in-sample (fit and scored on the
+same rows), leave-one-film-out, and forward in time.
+
+**The simulated trader.** Buys YES at the ask or NO at 1 − bid, pays Kalshi's
+taker fee (0.07 × C × P × (1 − P), rounded up to the cent), and trades only if
+the edge after fees is at least 3 cents. Size is 1/4 Kelly, capped at $50 per
+trade, $100 per market and $500 open in total, on a $1,000 simulated bankroll.
+It never fills more than the book showed, skips stale prices, and can't
+record a trade twice after a restart.
+
+**The "no proven edge, no trade" gate (new).** Before trading, the trader
+checks whether the model has *earned* the right to trade at this horizon. A
+horizon bucket opens only if, on dev, the model's out-of-sample Brier beat
+the market's on the same rows by at least 0.01, and the 90% film-level
+confidence interval of the difference is entirely below zero, with at least
+10 films. The gate is frozen as a versioned file. Blocked decisions are still
+logged, with the reason.
+
+**Scoring.** Brier score: mean squared error of the probability against what
+happened (0 is perfect, 0.25 is always saying 50%). Every "ours vs market" is
+on the same markets at the same moment. Confidence intervals come from a
+paired bootstrap that resamples whole films, because one film's thresholds
+are nearly the same bet.
+
+## 4. Results (dev, 20 films)
+
+### 4a. Prior-only forecast vs the market
+
+| Before settlement | Markets | Our Brier | Market Brier | Ours − market [90% CI] |
+|---|---|---|---|---|
+| 7 days | 229 | 0.236 | 0.131 | +0.105 [+0.057, +0.151] |
+| 3 days | 290 | 0.256 | 0.028 | +0.228 [+0.195, +0.261] |
+| 24 hours | 303 | 0.267 | 0.013 | +0.254 [+0.224, +0.286] |
+| All | 822 | 0.255 | 0.051 | +0.203 [+0.171, +0.236] |
+
+The market wins at every horizon, and every interval is far from zero. The
+gap grows toward settlement because the market sees reviews come in and we
+don't. On "contested" markets (price between 5% and 95%) at 7 days, ours is
+0.296 against the market's 0.204.
+
+### 4b. Calibration: in-sample vs cross-validated
+
+| Calibrator | In-sample Brier (gain vs raw) | Leave-one-film-out Brier (gain vs raw [90% CI]) | Forward in time, 14 films |
+|---|---|---|---|
+| Raw (none) | 0.255 | 0.255 | 0.253 |
+| Isotonic | 0.222 (−0.032) | 0.250 (−0.005 [−0.019, +0.010]) | 0.261 (worse) |
+| Platt | 0.236 (−0.019) | 0.252 (−0.003 [−0.018, +0.013]) | 0.265 (worse) |
+| Market | 0.051 | 0.051 | 0.049 |
+
+In-sample, isotonic looks like a solid gain. Scored on films it never saw, the
+gain is about one-sixth as big and the interval includes zero. Forward in
+time, it's slightly worse than no calibration. A blend of our forecast with
+the market price scores the same as the market alone (0.051), so our forecast
+adds nothing to the price.
+
+### 4c. Backtest P&L ($1,000 simulated bankroll, 909 decisions)
+
+| Run | Trades | Money spent (incl. fees) | P&L | Return on money spent |
+|---|---|---|---|---|
+| Raw prior-only | 653 | $1,899.00 | −$679.00 | −35.8% |
+| Isotonic, in-sample (flattering) | 634 | $1,580.10 | −$159.10 | −10.1% |
+| Isotonic, cross-validated | 632 | $1,578.54 | −$278.54 | −17.6% |
+| Platt, in-sample (flattering) | 653 | $1,407.27 | −$313.27 | −22.3% |
+| Platt, cross-validated | 652 | $1,440.10 | −$440.10 | −30.6% |
+| Raw + gate `gate-v1-60b42a10` | **0** | $0 | **$0** | n/a |
+| Isotonic cross-validated + gate `gate-v1-771a4c85` | **0** | $0 | **$0** | n/a |
+
+Every ungated version loses money. Calibration loses less mainly because it
+pulls forecasts toward the middle, so bets get smaller, not better. With the
+gate, the trader sits out completely: none of the three horizon buckets comes
+close to the rule (the model is worse than the market by 0.105 to 0.254 Brier,
+not better by 0.01). All 909 forecasts are still logged, marked "gated".
+
+### 4d. Live job
+
+The live job (`rt-predict-once`, built to run every 15 minutes on the server,
+not yet deployed) uses the same
+forecast, calibrator, gate and trader. With the current gate it logs forecasts
+and makes no trades. Run on Dec 9 against our local copy, it found 79 open
+markets on 7 live films. No decision point was due yet, and 10 were marked
+"missed" (one film's 7-day point had passed while the job wasn't running).
+
+## 5. Lessons
+
+1. **In-sample evaluation inflates gains.** Isotonic calibration's Brier gain
+   was 0.032 in-sample and 0.005 out of sample. Its P&L was −$159 in-sample
+   and −$279 out of sample. Every number we report is cross-validated by film,
+   and the in-sample numbers are shown only to make this point.
+2. **A trader should abstain without a proven edge.** The trading rule
+   assumes our probability is at least as good as the price. Without checking
+   that, a confident but uninformed model makes hundreds of trades and loses
+   about a third of what it spends. The gate turns "we have no edge" into
+   "we don't trade". That's the honest result for this model, and it costs
+   nothing.
+3. **The market is strong close to settlement.** At 24 hours its Brier is
+   0.013: by then reviews are out and the score is mostly known. Any edge is
+   most likely early (7 days out), before or as the first reviews land.
+4. **Calibration can't add knowledge.** A forecast that is the same for every
+   film can be rescaled but can't tell films apart.
+
+## 6. What it would take to beat the market
+
+- **Film-level signal before reviews** (#36): a LightGBM prior on director and
+  cast history, genre, distributor and release timing, so forecasts differ by
+  film. It has to beat the market at 7 days, where the market is weakest
+  (0.131).
+- **Reviews as they arrive** (#38, #46): classify RSS reviews and update the
+  Beta-Binomial as they come in. With only two usable feeds, this sees a
+  small sample of what Rotten Tomatoes counts, so the drift correction matters.
+- **More films.** Twenty dev films give wide intervals. A real edge of about
+  0.01 Brier would be hard to prove with this few. The gate's rule is
+  deliberately strict for that reason.
+- **Real order-book depth.** Backtests assume 25 contracts at the best price.
+  The live collector records real sizes, which will show whether any edge
+  survives the actual liquidity.
+
+## 7. Test set
+
+**TBD (#44, run once at the end).** The frozen model, calibrator and gate will
+be scored once on the 17 test films, and that number will be reported as it
+comes out.
+
+## Suggested dashboard screenshots
+
+1. **Overview tab, runs table**: raw, calibrated (in-sample and
+   cross-validated) and gated runs side by side. One slide shows both lessons:
+   in-sample looks better than cross-validated, and the gated run makes no
+   trades.
+2. **Film tab on one dev film** (e.g. KXRT-OTH, the biggest single-film loss in the raw run at −$148.13):
+   the market price moving toward the result while our forecast stays flat,
+   with the simulated trades marked. Shows why a forecast that is the same for
+   every film loses.
+3. **Calibration tab**: the reliability curve for raw, isotonic and market on
+   the same rows. The market sits on the diagonal and ours doesn't.
