@@ -195,6 +195,15 @@ def test_short_title_needs_quotes_or_lead():
     assert match_events("Why I root for him: a review", "https://x/y", when, events) == []
 
 
+def test_short_title_with_leading_article_matches_when_it_leads():
+    # load_events strips "The" from the event, so the headline's article must not block it.
+    events = [Event("RING", "The Ring", "ring", datetime(2026, 12, 7, 15, tzinfo=UTC))]
+    when = "2026-12-03T12:00:00Z"
+    assert match_events("The Ring Review: still scary", "https://x/y", when, events) == ["RING"]
+    assert match_events("Ring review: still scary", "https://x/y", when, events) == ["RING"]
+    assert match_events("Lord of the ring review", "https://x/y", when, events) == []
+
+
 # -- collector ----------------------------------------------------------------
 
 
