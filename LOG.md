@@ -21,6 +21,12 @@ Entry format:
 - **Files:** `src/rt_forecast/features/genres.py`, `src/rt_forecast/models/base_rate_prior.py`, `src/rt_forecast/models/director_genre_baseline.py`, `src/rt_forecast/evaluation.py`, `src/rt_forecast/db/db.py`, `tests/test_features.py`, `tests/test_director_genre_baseline.py`, `tests/test_evaluation.py`, `tests/test_db.py`, `pyproject.toml`, `README.md`, `LOG.md`; local ignored `data/rt.db` and `data/raw/wikidata/`.
 - **Where:** `baselines/v1`. By: Claude, requested by Chris.
 
+## 2026-12-09: Add director and writer track records
+- **What:** Added director and writer track records with average settled score and eligible prior-film count. The shared query excludes the target and later releases and uses only scores settled by `as_of`; `director_average()` remains available for compatibility. Tests verify later releases do not leak into either role's earlier prediction.
+- **Why:** Prior-model people features need point-in-time averages and sample counts without look-ahead.
+- **Files:** `src/rt_forecast/features/people.py`, `tests/test_features.py`, `README.md`.
+- **Where:** `people-stats/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-09: Test director feature edge cases
 - **What:** Added coverage that `director_average()` includes co-directors' history, ignores writer-role credits on either side of the match, and rejects malformed, non-UTC, invalid-calendar, and non-string `as_of` values.
 - **Why:** These cases protect correct role matching, shared-director coverage, and the feature's point-in-time input contract.

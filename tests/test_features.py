@@ -6,7 +6,12 @@ import pytest
 
 from rt_forecast.db.db import get_connection, init_db
 from rt_forecast.features.genres import genre_average
-from rt_forecast.features.people import director_average
+from rt_forecast.features.people import (
+    TrackRecord,
+    director_average,
+    director_track_record,
+    writer_track_record,
+)
 
 NOW = "2026-12-08T00:00:00Z"
 
@@ -73,6 +78,9 @@ def test_director_average_excludes_target_future_releases_and_unavailable_scores
     add_market(conn, future, "FUTURE", "2024-07-05T00:00:00Z", 100)
     add_market(conn, unavailable, "LATE", "2024-07-11T00:00:00Z", 100)
 
+    record = director_track_record(conn, target, "2024-07-10T00:00:00Z")
+    assert record.average_score == pytest.approx(70)
+    assert record.film_count == 2
     assert director_average(conn, target, "2024-07-10T00:00:00Z") == pytest.approx(70)
 
 
@@ -136,6 +144,30 @@ def test_director_average_ignores_writer_credits(conn):
     add_market(conn, director_credit_only, "DIRECTOR", "2022-03-10T00:00:00Z", 0)
 
     assert director_average(conn, target, "2024-07-10T00:00:00Z") == pytest.approx(80)
+
+
+def test_writer_track_record_excludes_later_releases(conn):
+    writer = conn.execute(
+        "INSERT INTO people (name, created_at) VALUES ('A Writer', ?)",
+        (NOW,),
+    ).lastrowid
+    previous_a = add_film(conn, "Previous A", "2020-03-04")
+    previous_b = add_film(conn, "Previous B", "2023-08-01")
+    target = add_film(conn, "Target", "2024-06-15")
+    later = add_film(conn, "Later", "2024-06-20")
+
+    for film_id in (previous_a, previous_b, target, later):
+        conn.execute(
+            "INSERT INTO film_people (film_id, person_id, role) VALUES (?, ?, 'writer')",
+            (film_id, writer),
+        )
+
+    add_market(conn, previous_a, "PREVA", "2020-03-10T00:00:00Z", 80)
+    add_market(conn, previous_b, "PREVB", "2023-08-10T00:00:00Z", 60)
+    add_market(conn, later, "LATER", "2024-07-05T00:00:00Z", 100)
+
+    record = writer_track_record(conn, target, "2024-07-10T00:00:00Z")
+    assert record == TrackRecord(average_score=70, film_count=2)
 
 
 @pytest.mark.parametrize(

@@ -38,6 +38,7 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 ## Design rules
 
 - **No look-ahead:** every feature and model function takes an `as_of` time and only uses data from before it.
+- **People track records:** director and writer features average settled Kalshi scores per prior film and report the eligible film count. They exclude the predicted film and any later release; a settlement is used only when it was available by `as_of`.
 - **Same code for backtest and live:** the backtest replays history through the exact functions the live system runs.
 - **Raw first:** every fetched response is saved before parsing, so data can be re-processed without fetching again.
 - **Log everything:** every prediction is stored with its model version, time, probability and market price.
