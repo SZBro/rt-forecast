@@ -15,11 +15,42 @@ Entry format:
 
 ---
 
+## 2026-12-09: Test director feature edge cases
+- **What:** Added coverage that `director_average()` includes co-directors' history, ignores writer-role credits on either side of the match, and rejects malformed, non-UTC, invalid-calendar, and non-string `as_of` values.
+- **Why:** These cases protect correct role matching, shared-director coverage, and the feature's point-in-time input contract.
+- **Files:** `tests/test_features.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
+## 2026-12-09: Clarify director feature date precision
+- **What:** Reworded `director_average()`'s docstring to explain that year-only Wikidata dates are stored as January 1 and can make release ordering approximate; retained the settlement-availability cutoff.
+- **Why:** The feature uses stored dates directly and cannot verify Wikidata precision, while `settled_at <= as_of` still prevents using unavailable outcomes.
+- **Files:** `src/rt_forecast/features/people.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
+## 2026-12-09: Clarify settlement-value feature cutoff
+- **What:** Updated the `markets` schema comment to allow features to read `settlement_value` only when `settled_at <= as_of`; `result` remains evaluation-only.
+- **Why:** Past-film settlement scores are valid point-in-time feature inputs once the settlement is available.
+- **Files:** `src/rt_forecast/db/schema.sql`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
+
+
 ## 2026-12-08: Match and clean Kalshi film titles
 - **What:** Added `rt-match-kalshi-films`, which links KXRT markets to film rows using normalized exact titles and a one-year release-year window. It handles punctuation/colons, diacritics, ampersands, parenthesized title years, and equivalent sequel numbering while leaving ambiguous or outdated same-name titles unlinked; the command reports the match count and unresolved events. Current DB result: 0/111 matched; the catalog's latest release year is 2020. Title extraction now rejects subtitles absent from the event title, strips legacy Rotten Tomatoes score suffixes, flags repeated clean titles on all affected events, and reuses an existing initialized database on reruns. Refreshed KXRT-SEND/DUN/DUNE: SEND now uses `Send Help`; duplicate flags mark both Dune tickers and the duplicate Send Help events.
 - **Why:** Kalshi, Wikidata, and Kaggle film records need a single reliable `film_id` join without accidentally assigning a current sequel to an older same-title film.
 - **Files:** `src/rt_forecast/collectors/kalshi_film_match.py`, `src/rt_forecast/collectors/kalshi_titles.py`, `tests/test_kalshi_film_match.py`, `tests/test_kalshi_titles.py`, `pyproject.toml`, `README.md`, `LOG.md`; local ignored `data/rt.db`.
 - **Where:** `kalshi-film-matching`. By: Claude, requested by Chris.
+
+## 2026-12-08: Prefer day-precision dates within the earliest year
+- **What:** The Wikidata query now finds each film's earliest release year from all date statements, then selects the earliest day-precision date within that year; if none exists, it retains the earliest imprecise date so the year is still imported without a fabricated full date. Added query and importer regression coverage for year-only and day-precision dates in the same year.
+- **Why:** Year-only Wikidata dates are represented as January 1 and could incorrectly win a timestamp `MIN`, causing films with a real date in that same year to lose their `release_date`.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`.
+- **Where:** `wikidata/v2`. By: Claude, requested by Chris.
+
+## 2026-12-08: No-look-ahead director feature
+- **What:** Added `director_average()` in `src/rt_forecast/features/people.py`. It averages settled Kalshi Tomatometer scores across a target film's directors' earlier films, includes only settlements available by `as_of`, and returns `None` when the target has no precise release date or eligible history. Added a regression test with duplicate markets, the target film, a later release, and an earlier film whose score settles after `as_of`. Existing split and market-baseline tests already cover walk-forward ordering and price cutoffs.
+- **Why:** Point-in-time director history must not leak the target film's result, later releases, or outcomes unavailable at prediction time.
+- **Files:** `src/rt_forecast/features/people.py`, `tests/test_features.py`.
+- **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
 
 ## 2026-12-08: Make Kaggle raw imports stable on rerun
 - **What:** The Kaggle importer now writes deterministic gzip archives with a zero mtime and skips replacing an existing archive when its compressed SHA-256 is unchanged. It keeps the first review per film/critic/outlet, skips later duplicates, and reports the skipped count. It reuses films matched by either `kaggle_id` or `rt_slug` and fills `release_date` from Kaggle only when empty, leaving `wide_release_date` unchanged. The schema migration preserves both date fields. Rerun tests verify unchanged database counts, exactly two raw-fetch rows, and hashes matching the saved files. Ruff formatted the changed Python files.
