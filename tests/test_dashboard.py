@@ -186,6 +186,12 @@ def test_unsettled_trade_has_no_pnl(db):
         trades = q.trades_for(conn, "bt-dev-raw")
         assert trades["pnl"].isna().sum() == 1
         assert q.running_pnl(conn, "bt-dev-raw")["cum_pnl"].tolist() == pytest.approx([4.90])
+        s = q.backtest_summary(conn, "bt-dev-raw", with_ci=False)
+        # Spent counts the open NO position too (5 x 0.70 + 0.05); the return uses settled spend.
+        assert s["spent"] == pytest.approx(5.10 + 3.55)
+        assert s["spent_open"] == pytest.approx(3.55)
+        assert s["return_on_spent"] == pytest.approx(4.90 / 5.10)
+        assert s["films"].set_index("event").loc["KXRT-DV", "spent"] == pytest.approx(8.65)
 
 
 # --- Backtest view -----------------------------------------------------------------------
@@ -199,6 +205,8 @@ def test_running_pnl_matches_summary_and_report(conn):
     assert s["trades"] == 2
     report = build_report(conn, "bt-dev-raw", 1, {})
     assert s["pnl"] == pytest.approx(report.pnl)
+    assert s["spent"] == pytest.approx(report.spent) == pytest.approx(5.10 + 3.55)
+    assert s["spent_open"] == 0
 
 
 def test_brier_by_horizon(conn):

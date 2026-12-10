@@ -217,7 +217,7 @@ baseline. The pipeline is what matters: later models plug into it, with no look-
                     "Films": r.films,
                     "Trades": sm["trades"],
                     "P&L": sm["pnl"],
-                    "Return on money spent": sm["return_on_spent"],
+                    "Return on settled spend": sm["return_on_spent"],
                     "Brier ours": None if all_row is None else all_row["brier_ours"],
                     "Brier market": None if all_row is None else all_row["brier_market"],
                     "Ours − market": None if all_row is None else all_row["diff"],
@@ -226,11 +226,11 @@ baseline. The pipeline is what matters: later models plug into it, with no look-
         st.dataframe(
             good_bad(
                 pd.DataFrame(rows),
-                higher_is_good=("P&L", "Return on money spent"),
+                higher_is_good=("P&L", "Return on settled spend"),
                 lower_is_good=("Ours − market",),
                 formats={
                     "P&L": money,
-                    "Return on money spent": "{:+.1%}",
+                    "Return on settled spend": "{:+.1%}",
                     "Brier ours": "{:.3f}",
                     "Brier market": "{:.3f}",
                     "Ours − market": "{:+.3f}",
@@ -333,10 +333,13 @@ and gets there early. Hover over any point for exact numbers.
                     mode="markers", name=label,
                     marker=dict(symbol=["triangle-up" if y else "triangle-down" for y in is_yes],
                                 size=14, color=color, line=dict(width=1, color="white")),
-                    customdata=t[["side", "contracts", "fill_price", "fee", "pnl"]].fillna(0),
+                    # P&L as text, so an open trade says "unsettled" instead of $0.00.
+                    customdata=t[["side", "contracts", "fill_price", "fee"]].assign(
+                        pnl=t["pnl"].map(lambda v: "unsettled" if pd.isna(v) else money(v))
+                    ),
                     hovertemplate=("buy %{customdata[0]}: %{customdata[1]} @ "
                                    "$%{customdata[2]:.2f} + fee $%{customdata[3]:.2f}"
-                                   " → P&L $%{customdata[4]:.2f}"),
+                                   " → P&L %{customdata[4]}"),
                 )  # fmt: skip
 
         settled = m["settled_at"] or m["settles_at"]
@@ -405,8 +408,9 @@ with tab_backtest:
 A **backtest** replays past dev films through the exact code a live run would use. At
 7 days, 3 days and 24 hours before each settlement, it only uses what was known then.
 
-- **P&L**: money made (green) or lost (red) by the simulated trader. The arrow under it is
-  that result as a share of the money spent.
+- **P&L**: money made (green) or lost (red) on trades whose result is in. The arrow under
+  it is that result as a share of the money those settled trades cost. **Spent** counts every
+  trade, including open positions that haven't settled yet.
 - **Running P&L**: steps up or down each Monday as Kalshi posts that week's results.
   A line that keeps stepping down means the trades keep losing money.
 - **Brier by time before settlement**: lower is better. The market's bar shrinks toward
@@ -430,9 +434,14 @@ A **backtest** replays past dev films through the exact code a live run would us
         c[1].metric(
             "P&L",
             money(summary["pnl"]),
-            delta=None if r is None else f"{r:+.1%} of money spent",
+            delta=None if r is None else f"{r:+.1%} of settled spend",
         )
-        c[2].metric("Spent (incl. fees)", f"${summary['spent']:,.2f}")
+        c[2].metric(
+            "Spent (incl. fees)",
+            f"${summary['spent']:,.2f}",
+            help="Every filled trade, open positions included"
+            + (f" (${summary['spent_open']:,.2f} still open)." if summary["spent_open"] else "."),
+        )
         brier = summary["brier"]
         if len(brier):
             total = brier[brier["before"] == "all"].iloc[0]
@@ -507,7 +516,7 @@ A **backtest** replays past dev films through the exact code a live run would us
                     "Event": per_film["event"],
                     "Forecasts": per_film["predictions"],
                     "Trades": per_film["trades"],
-                    "Spent": per_film["cost"] + per_film["fees"],
+                    "Spent": per_film["spent"],
                     "P&L": per_film["pnl"],
                     "Brier ours": per_film["brier_ours"],
                     "Brier market": per_film["brier_market"],
