@@ -99,7 +99,8 @@ CREATE INDEX IF NOT EXISTS idx_film_people_person
 -- One row per Kalshi contract (one threshold of one film's event).
 -- status/result/settled_at are updated in place as the market moves through
 -- open -> closed -> settled; the full API responses stay in raw_fetches.
--- Only evaluation code may read result and settlement_value (they are the answer).
+-- Only evaluation code may read result. Features may read settlement_value
+-- only when settled_at <= as_of.
 -- settlement_value is the Tomatometer Kalshi settled on (its expiration_value),
 -- NULL until settled or when Kalshi's text isn't a plain number.
 -- (Added after v1: db.py's MIGRATIONS adds it to databases created before.)
@@ -232,6 +233,59 @@ CREATE TABLE IF NOT EXISTS rt_snapshots (
     top_critic_score INTEGER CHECK (top_critic_score BETWEEN 0 AND 100),
     raw_fetch_id     INTEGER REFERENCES raw_fetches (id),
     UNIQUE (film_id, ts)
+) STRICT;
+
+-- One item from a critic RSS feed (collectors/rss.py), matched or not.
+-- Separate from `reviews` because reviews.film_id is NOT NULL and films may
+-- not exist yet; unmatched items are kept so a better matcher (#32) can link
+-- them later. The parsed columns hold only headline, summary, author, link and
+-- dates: the full feed (any article text included) stays in the raw file.
+-- UNIQUE url: a rerun, or the same item in a later fetch, adds nothing.
+CREATE TABLE IF NOT EXISTS rss_items (
+    id            INTEGER PRIMARY KEY,
+    url           TEXT NOT NULL UNIQUE,
+    feed          TEXT NOT NULL,        -- our feed key, e.g. 'slashfilm'
+    outlet        TEXT NOT NULL,        -- e.g. '/Film'
+    guid          TEXT,
+    headline      TEXT NOT NULL,
+    author        TEXT,
+    summary       TEXT,                 -- plain text, HTML stripped
+    categories    TEXT,                 -- JSON list of the feed's tags
+    is_review     INTEGER NOT NULL CHECK (is_review IN (0, 1)),  -- heuristic, see rss.py
+    published_at  TEXT
+                  CHECK (published_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    first_seen_at TEXT NOT NULL
+                  CHECK (first_seen_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    raw_fetch_id  INTEGER NOT NULL REFERENCES raw_fetches (id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_rss_items_seen
+    ON rss_items (first_seen_at);
+
+-- Which Kalshi event (film) an RSS item reviews. Its own table, insert only:
+-- one review can cover two films, and a later matcher can add links without
+-- editing old rows. event_ticker, not film_id, because films is not filled
+-- yet; #32 maps event -> film.
+CREATE TABLE IF NOT EXISTS rss_item_events (
+    item_id      INTEGER NOT NULL REFERENCES rss_items (id),
+    event_ticker TEXT NOT NULL,
+    matched_by   TEXT NOT NULL,         -- matcher name/version, e.g. 'title_v1'
+    matched_at   TEXT NOT NULL
+                 CHECK (matched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    PRIMARY KEY (item_id, event_ticker)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_rss_item_events_event
+    ON rss_item_events (event_ticker);
+
+-- Per-feed HTTP cache headers for conditional GET (If-None-Match /
+-- If-Modified-Since). Bookkeeping, not data: updated in place, like markets.
+CREATE TABLE IF NOT EXISTS rss_feed_state (
+    feed          TEXT PRIMARY KEY,
+    etag          TEXT,
+    last_modified TEXT,
+    updated_at    TEXT NOT NULL
+                  CHECK (updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
 ) STRICT;
 
 

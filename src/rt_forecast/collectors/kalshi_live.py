@@ -11,7 +11,8 @@ later, depth cannot. The full book (every level) is in the raw file.
 
 Commands:
 
-    uv run rt-collect-once                  # one pass, then exit
+    uv run rt-collect-once                  # one pass (Kalshi, then RSS feeds), then exit
+    uv run rt-collect-once --no-rss         # Kalshi only
     uv run rt-collect-loop                  # a pass every 15 minutes until stopped
     uv run rt-collect-loop --interval 5
 
@@ -246,6 +247,30 @@ def collect_once(
     return result
 
 
+def collect_all(
+    db_path: str | Path | None = None,
+    raw_dir: str | Path | None = None,
+    *,
+    with_rss: bool = True,
+) -> bool:
+    """The Kalshi pass, then the critic RSS feeds (#46). True if both were clean.
+
+    Kalshi goes first so its snapshots stay on the tick. RSS is wrapped on its
+    own, so a broken feed (or a bug in the RSS code) can't touch the Kalshi
+    pass; it only marks the run as failed, like a Kalshi error does.
+    """
+    ok = collect_once(db_path, raw_dir).ok
+    if with_rss:
+        from rt_forecast.collectors import rss  # here, so Kalshi never depends on it
+
+        try:
+            ok = rss.collect_once(db_path, raw_dir).ok and ok
+        except Exception:
+            log.exception("rss pass crashed")
+            ok = False
+    return ok
+
+
 def next_tick(now: datetime, interval_min: int) -> datetime:
     """The next wall-clock multiple of the interval after now (e.g. :00, :15, :30, :45).
 
@@ -296,6 +321,9 @@ def _setup(description: str, argv: list[str] | None, loop: bool) -> argparse.Nam
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--db", type=Path, help="database file (default: $RT_DB_PATH)")
     parser.add_argument("--raw-dir", type=Path, help="raw response folder (default: $RT_RAW_DIR)")
+    parser.add_argument(
+        "--no-rss", action="store_true", help="skip the critic RSS feeds (Kalshi only)"
+    )
     if loop:
         parser.add_argument(
             "--interval",
@@ -320,10 +348,14 @@ def _setup(description: str, argv: list[str] | None, loop: bool) -> argparse.Nam
 
 
 def main_once(argv: list[str] | None = None) -> None:
-    args = _setup("Snapshot every open Kalshi KXRT market once.", argv, loop=False)
-    result = collect_once(args.db, args.raw_dir)
+    args = _setup(
+        "Snapshot every open Kalshi KXRT market once, then read the critic RSS feeds.",
+        argv,
+        loop=False,
+    )
+    ok = collect_all(args.db, args.raw_dir, with_rss=not args.no_rss)
     # Non-zero exit marks the run as failed (e.g. for a systemd timer).
-    sys.exit(0 if result.ok else 1)
+    sys.exit(0 if ok else 1)
 
 
 def main_loop(argv: list[str] | None = None) -> None:
@@ -333,7 +365,12 @@ def main_loop(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     log.info("collecting every %d minutes; Ctrl+C to stop", args.interval)
     try:
-        run_loop(args.interval, args.db, args.raw_dir)
+        run_loop(
+            args.interval,
+            args.db,
+            args.raw_dir,
+            collect=lambda db, raw: collect_all(db, raw, with_rss=not args.no_rss),
+        )
     except KeyboardInterrupt:
         log.info("stopped")
 
