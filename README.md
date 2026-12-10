@@ -50,9 +50,12 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 |---|---|
 | Kalshi API (public market data) | Markets, thresholds, settlement times, price history, order books |
 | Wikidata (SPARQL, CC0) | Film metadata and links between people and films |
-| Kaggle Rotten Tomatoes dataset | Historical critic reviews with labels (up to about 2020) |
+| Kaggle Rotten Tomatoes dataset | Historical critic reviews with labels (up to about 2020). Dataset: [`stefanoleone992/rotten-tomatoes-movies-and-critic-reviews-dataset`](https://www.kaggle.com/datasets/stefanoleone992/rotten-tomatoes-movies-and-critic-reviews-dataset). License shown by Kaggle: **CC0: Public Domain**. |
 | Rotten Tomatoes pages | Recent reviews and live scores |
 | Critic outlet RSS feeds | Full review text, often before Rotten Tomatoes adds it |
+
+Kaggle's `production_company` field is not a distributor and is not used to populate `films.distributor`.
+Kaggle's `original_release_date` fills `films.release_date` only when that field is empty; it does not change `films.wide_release_date`. Existing Wikidata release dates are preserved.
 
 Data files are not committed to this repo. The collectors rebuild them.
 

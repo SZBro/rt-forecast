@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS films (
                       CHECK (wide_release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     mpaa_rating       TEXT,
     runtime_min       INTEGER,
-    distributor       TEXT,
+    distributor       TEXT,  -- Actual distributor; not Kaggle's production_company.
     wikidata_qid      TEXT UNIQUE,
     rt_slug           TEXT UNIQUE, -- full Rotten Tomatoes path ID, e.g. 'm/title_slug'
     kaggle_id         TEXT UNIQUE,
@@ -188,8 +188,8 @@ CREATE TABLE IF NOT EXISTS price_snapshots (
 --                   and for backtests over periods we were collecting.
 --   rt_counted_at:  when RT first counted it (first rt_snapshot showing it).
 -- Imported historical rows (source = 'kaggle') get first_seen_at = import
--- time, so backtests on those films must filter on published_date or
--- rt_counted_at instead, or every Kaggle review would be dropped.
+-- time, so historical as_of filtering must use published_date, not
+-- first_seen_at.
 --
 -- Unique key: RT counts one review per critic per film. The importer must
 -- normalise names and give nameless rows a stand-in critic_name (e.g. from
