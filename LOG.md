@@ -33,6 +33,12 @@ Entry format:
 - **Files:** `src/rt_forecast/db/schema.sql`.
 - **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
 
+## 2026-12-08: Prefer day-precision dates within the earliest year
+- **What:** The Wikidata query now finds each film's earliest release year from all date statements, then selects the earliest day-precision date within that year; if none exists, it retains the earliest imprecise date so the year is still imported without a fabricated full date. Added query and importer regression coverage for year-only and day-precision dates in the same year.
+- **Why:** Year-only Wikidata dates are represented as January 1 and could incorrectly win a timestamp `MIN`, causing films with a real date in that same year to lose their `release_date`.
+- **Files:** `src/rt_forecast/collectors/wikidata.py`, `tests/test_wikidata.py`.
+- **Where:** `wikidata/v2`. By: Claude, requested by Chris.
+
 ## 2026-12-08: No-look-ahead director feature
 - **What:** Added `director_average()` in `src/rt_forecast/features/people.py`. It averages settled Kalshi Tomatometer scores across a target film's directors' earlier films, includes only settlements available by `as_of`, and returns `None` when the target has no precise release date or eligible history. Added a regression test with duplicate markets, the target film, a later release, and an earlier film whose score settles after `as_of`. Existing split and market-baseline tests already cover walk-forward ordering and price cutoffs.
 - **Why:** Point-in-time director history must not leak the target film's result, later releases, or outcomes unavailable at prediction time.

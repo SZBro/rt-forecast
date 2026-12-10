@@ -75,16 +75,20 @@ def test_query_builders_filter_a_single_year_and_separate_credits():
     assert "FILTER(BOUND(?englishMovieLabel) || BOUND(?multilingualMovieLabel))" in query
     assert "MIN(?rtIdValue) AS ?rtId" in query
     assert "ORDER BY ?movie" in query
-    assert "p:P577 ?dateStatement" in query
-    assert "?dateStatement psv:P577 ?dateValue" in query
-    assert "?dateValue wikibase:timeValue ?releaseDate" in query
-    assert "wikibase:timePrecision ?candidatePrecision" in query
-    assert "MIN(?candidateDate) AS ?releaseDate" in query
-    assert "MAX(?candidatePrecision) AS ?releasePrecision" in query
+    assert "MIN(YEAR(?candidateDate)) AS ?earliestYear" in query
+    assert "MIN(?candidateDate) AS ?earliestDate" in query
+    assert (
+        "MIN(IF(?candidatePrecision>=11,?candidateDate,"
+        in query.replace("\n", "").replace(" ", "")
+    )
+    assert "IF(YEAR(?earliestDayDate) = ?earliestYear, ?earliestDayDate, ?earliestDate)" in query
+    assert "IF(YEAR(?earliestDayDate) = ?earliestYear, 11, 9)" in query
     assert "GROUP BY ?movie ?releaseDate ?releasePrecision" in query
     assert "GROUP BY ?movie ?movieLabel" not in query
     assert "FILTER NOT EXISTS" not in query
-    assert query.index("MIN(?candidateDate)") < query.index("FILTER(YEAR(?releaseDate) = 2020)")
+    assert query.index("MIN(YEAR(?candidateDate))") < query.index(
+        "FILTER(YEAR(?releaseDate) = 2020)"
+    )
     assert "FILTER(YEAR(?releaseDate) = 2020)" in query
     assert "pq:P291" not in query
     assert "wdt:P1258" in query
@@ -198,6 +202,37 @@ def test_year_precision_keeps_release_year_and_clears_fabricated_date(db):
         "SELECT release_year, release_date FROM films WHERE wikidata_qid = 'Q100'"
     ).fetchone()
     assert tuple(film) == (2015, None)
+
+
+def test_day_precision_date_wins_over_year_only_date_in_same_year(db, caplog):
+    year_only_film = {
+        **FILM,
+        "releaseDate": {"type": "literal", "value": "+2015-01-01T00:00:00Z"},
+        "releasePrecision": {"type": "literal", "value": "9"},
+    }
+    day_precision_film = {
+        **FILM,
+        "releaseDate": {"type": "literal", "value": "+2015-06-17T00:00:00Z"},
+        "releasePrecision": {"type": "literal", "value": "11"},
+    }
+
+    class MixedPrecisionWikidata(FakeWikidata):
+        def query(self, query):
+            self.queries.append(query)
+            if "?genreLabel" in query:
+                assert "MIN(YEAR(?candidateDate)) AS ?earliestYear" in query
+                assert "?candidatePrecision >= 11" in query
+                return [year_only_film, day_precision_film]
+            return []
+
+    result = WikidataCollector(db, MixedPrecisionWikidata()).run_year(2015)
+
+    film = db.execute(
+        "SELECT release_year, release_date FROM films WHERE wikidata_qid = 'Q100'"
+    ).fetchone()
+    assert result.films == 1
+    assert tuple(film) == (2015, "2015-06-17")
+    assert "duplicate Wikidata film row for Q100" in caplog.text
 
 
 def test_collector_matches_existing_film_by_rt_slug_and_preserves_kaggle_id(db):
