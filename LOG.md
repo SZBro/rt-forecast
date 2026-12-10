@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-09: Add director and writer track records
+- **What:** Added director and writer track records with average settled score and eligible prior-film count. The shared query excludes the target and later releases and uses only scores settled by `as_of`; `director_average()` remains available for compatibility. Tests verify later releases do not leak into either role's earlier prediction.
+- **Why:** Prior-model people features need point-in-time averages and sample counts without look-ahead.
+- **Files:** `src/rt_forecast/features/people.py`, `tests/test_features.py`, `README.md`.
+- **Where:** `people-stats/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-09: Test director feature edge cases
 - **What:** Added coverage that `director_average()` includes co-directors' history, ignores writer-role credits on either side of the match, and rejects malformed, non-UTC, invalid-calendar, and non-string `as_of` values.
 - **Why:** These cases protect correct role matching, shared-director coverage, and the feature's point-in-time input contract.
