@@ -1,0 +1,29 @@
+# rt-forecast: one live prediction pass (#41) over every open KXRT film.
+# Simulation only: writes predictions and simulated trades to the database,
+# never talks to Kalshi. Reads the snapshots rt-collect.service writes.
+# Install: /etc/systemd/system/rt-predict.service (started by rt-predict.timer)
+# Frozen versions come from /opt/rt-forecast/.env:
+#   RT_LIVE_GATE=gate-v1-XXXX          (required; the job refuses to run without a gate)
+#   RT_LIVE_CALIBRATOR=cal-iso-v1-XXXX (optional)
+# Copy the matching JSON files to /var/lib/rt-forecast/models/{gates,calibrators}/.
+[Unit]
+Description=rt-forecast: one live prediction pass
+After=rt-collect.service
+
+[Service]
+Type=oneshot
+User=rt
+Group=rt
+WorkingDirectory=/opt/rt-forecast
+ExecStart=/opt/rt-forecast/.venv/bin/rt-predict-once \
+    --model-dir /var/lib/rt-forecast/models/calibrators \
+    --gate-dir /var/lib/rt-forecast/models/gates
+TimeoutStartSec=10min
+
+# Sandboxing: same as the collector, and no network needed at all.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/rt-forecast

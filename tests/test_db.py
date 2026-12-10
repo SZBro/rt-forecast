@@ -19,6 +19,7 @@ EXPECTED_TABLES = {
     "rt_snapshots",
     "classifications",
     "predictions",
+    "live_passes",
     "trades",
 }
 

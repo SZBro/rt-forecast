@@ -137,6 +137,21 @@ uv run rt-gate --run-id bt-dev-...                  # raw run, or an --calibrato
 uv run rt-backtest --gate gate-v1-XXXX              # blocked decisions are logged as 'gated'
 ```
 
+## Live predictions
+
+One pass decides every open film's markets at the backtest's own decision
+points, through the same forecaster, calibrator, gate and simulated trader.
+It writes `predictions`, simulated `trades` and one `live_passes` row. Reruns
+never duplicate a trade. A gate is required unless you pass `--no-gate`.
+
+```bash
+uv run rt-predict-once --gate gate-v1-XXXX          # or set RT_LIVE_GATE in .env
+uv run rt-predict-once --gate gate-v1-XXXX --loop   # a pass every 15 minutes
+```
+
+On the server, `deploy/systemd/rt-predict.{service,timer}` run it 5 minutes
+after each collector pass.
+
 ## Dashboard
 
 A Streamlit page with four views: an overview with the headline result, each

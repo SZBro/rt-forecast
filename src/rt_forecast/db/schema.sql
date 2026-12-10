@@ -315,3 +315,25 @@ CREATE TABLE IF NOT EXISTS trades (
 
 CREATE INDEX IF NOT EXISTS idx_trades_ticker_placed
     ON trades (ticker, placed_at);
+
+
+-- One row per live prediction pass (rt-predict-once, #41), insert only.
+-- Records which frozen versions ran (rule 6) even when a pass logs no
+-- prediction (nothing due), and what it decided. outcomes is JSON, e.g.
+-- {"gated": 12, "stale": 2}. missed = due points skipped as too late.
+CREATE TABLE IF NOT EXISTS live_passes (
+    id                 INTEGER PRIMARY KEY,
+    run_id             TEXT NOT NULL,
+    as_of              TEXT NOT NULL
+                       CHECK (as_of GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    model_version      TEXT NOT NULL,
+    calibrator_version TEXT,
+    gate_version       TEXT,
+    markets            INTEGER NOT NULL,
+    due                INTEGER NOT NULL,
+    missed             INTEGER NOT NULL,
+    trades             INTEGER NOT NULL,
+    outcomes           TEXT NOT NULL,
+    finished_at        TEXT NOT NULL
+                       CHECK (finished_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
+) STRICT;
