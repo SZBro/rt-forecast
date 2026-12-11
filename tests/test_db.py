@@ -77,6 +77,28 @@ def test_init_db_migrates_original_date_and_preserves_wide_release_date(tmp_path
         assert film["wide_release_date"] == "2020-05-02"
 
 
+def test_init_db_preserves_both_release_date_columns_when_both_exist(tmp_path):
+    path = tmp_path / "rt.db"
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        conn.execute("ALTER TABLE films ADD COLUMN original_release_date TEXT")
+        conn.execute(
+            "INSERT INTO films (title, release_date, original_release_date, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("Test Film", "2020-05-02", "2020-05-01", "2026-11-24T15:00:00Z"),
+        )
+        conn.commit()
+
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(films)")}
+        film = conn.execute(
+            "SELECT release_date, original_release_date, wide_release_date FROM films"
+        ).fetchone()
+        assert {"release_date", "original_release_date", "wide_release_date"} <= columns
+        assert tuple(film) == ("2020-05-02", "2020-05-01", None)
+
+
 def test_bad_timestamp_format_is_rejected(conn):
     # '+00:00' is what datetime.isoformat() gives; the schema only takes 'Z'.
     with pytest.raises(sqlite3.IntegrityError):

@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-10: Score director and genre priors on dev
+- **What:** Added point-in-time `genre_average()` and `rt-director-genre-baseline`, which turns director/genre averages into zero-review updater priors and scores them against Kalshi and the task #29 prior on the same dev markets. Reports Brier/log loss and paired film-level Brier-difference intervals at 7d/3d/24h. Preserves `release_date` and legacy `original_release_date` when both exist, so the existing DB can initialize without losing conflicting values. Backfilled 2026 Wikidata metadata (541 films, 937 genres, 730 people, 964 credits) and matched 98/111 Kalshi films (19/20 dev).
+- **Why:** Establish honest, no-look-ahead baselines for LightGBM. The requested strict KXRT-only outcome source leaves no eligible director-history forecast for the dev set; the genre prior scores on 16 films. Genre Brier (feature / market / #29) was 0.239 / 0.135 / 0.234 at 7d (180 markets), 0.252 / 0.028 / 0.260 at 3d (238 markets), and 0.256 / 0.014 / 0.270 at 24h (247 markets). The market beat the genre prior at each horizon; the genre prior was not significantly different from #29. Four dev films had no eligible genre average, and `It Ends` remains unmatched.
+- **Files:** `src/rt_forecast/features/genres.py`, `src/rt_forecast/models/base_rate_prior.py`, `src/rt_forecast/models/director_genre_baseline.py`, `src/rt_forecast/evaluation.py`, `src/rt_forecast/db/db.py`, `tests/test_features.py`, `tests/test_director_genre_baseline.py`, `tests/test_evaluation.py`, `tests/test_db.py`, `pyproject.toml`, `README.md`, `LOG.md`; local ignored `data/rt.db` and `data/raw/wikidata/`.
+- **Where:** `baselines/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-09: Add director and writer track records
 - **What:** Added director and writer track records with average settled score and eligible prior-film count. The shared query excludes the target and later releases and uses only scores settled by `as_of`; `director_average()` remains available for compatibility. Tests verify later releases do not leak into either role's earlier prediction.
 - **Why:** Prior-model people features need point-in-time averages and sample counts without look-ahead.
