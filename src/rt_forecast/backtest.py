@@ -380,10 +380,10 @@ def _brier_line(label: str, rows: list[Scored]) -> str:
     )
 
 
-def format_report(r: Report, bankroll: float) -> str:
+def format_report(r: Report, bankroll: float, split: str = "dev") -> str:
     lines = [
         f"Backtest {r.run_id}",
-        f"Model {r.model_version} on {r.n_films} dev films",
+        f"Model {r.model_version} on {r.n_films} {split} films",
         f"Calibration: {r.calibration}",
         f"Gate: {r.gate}",
         "Decisions: " + ", ".join(f"{k} {r.outcomes.get(k, 0)}" for k in OUTCOMES),
