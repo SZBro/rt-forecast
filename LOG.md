@@ -15,6 +15,12 @@ Entry format:
 
 ---
 
+## 2026-12-10: Add chronological Fresh/Rotten classifier baseline
+- **What:** Added `rt-review-classifier`, a TF-IDF + logistic regression model with a saved train-only artifact and `ReviewClassifier` probability/label API for incoming RSS text. The historical Kaggle split keeps each film together and requires both release and review dates to fall on the same side of the 2016-01-01 cutoff. Dev: 220,224 reviews across 2,648 films; accuracy 0.827, Brier 0.123, log loss 0.390. Calibration bins show under-confidence in higher-probability predictions (0.951 mean vs 0.974 Fresh in the top bin). The canonical 2026 Kalshi dev films have no labeled Kaggle reviews, so these historical dev metrics are reported separately.
+- **Why:** Provide the required RSS review-labeling baseline without Rotten Tomatoes scraping, and evaluate it on a film-disjoint, forward-in-time historical holdout. Cross-cutoff rows are excluded to prevent publication-date leakage.
+- **Files:** `src/rt_forecast/models/review_classifier.py`, `tests/test_review_classifier.py`, `pyproject.toml`, `uv.lock`, `README.md`, `LOG.md`; local ignored `data/models/review_classifier.joblib`.
+- **Where:** `review-classifier/v1` (task #46). By: Claude, requested by Chris.
+
 ## 2026-12-10: Score director and genre priors on dev
 - **What:** Added point-in-time `genre_average()` and `rt-director-genre-baseline`, which turns director/genre averages into zero-review updater priors and scores them against Kalshi and the task #29 prior on the same dev markets. Reports Brier/log loss and paired film-level Brier-difference intervals at 7d/3d/24h. Preserves `release_date` and legacy `original_release_date` when both exist, so the existing DB can initialize without losing conflicting values. Backfilled 2026 Wikidata metadata (541 films, 937 genres, 730 people, 964 credits) and matched 98/111 Kalshi films (19/20 dev).
 - **Why:** Establish honest, no-look-ahead baselines for LightGBM. The requested strict KXRT-only outcome source leaves no eligible director-history forecast for the dev set; the genre prior scores on 16 films. Genre Brier (feature / market / #29) was 0.239 / 0.135 / 0.234 at 7d (180 markets), 0.252 / 0.028 / 0.260 at 3d (238 markets), and 0.256 / 0.014 / 0.270 at 24h (247 markets). The market beat the genre prior at each horizon; the genre prior was not significantly different from #29. Four dev films had no eligible genre average, and `It Ends` remains unmatched.
