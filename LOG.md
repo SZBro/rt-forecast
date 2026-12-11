@@ -46,6 +46,12 @@ Entry format:
 - **Where:** `no-look-ahead/v1`. By: Claude, requested by Chris.
 
 
+## 2026-12-09: Settle score rounding and check KXRT outcomes
+- **What:** Kaggle's Fresh/Rotten counts confirm nearest, half-up rounding: all 17,389 movies with positive counts summing to `tomatometer_count` match Kaggle's published score; floor matches 10,284. The updater now defaults to nearest and tests both the score helper and probability APIs. In the #33 report, all 1,581 finalized KXRT markets are consistent with YES iff score > threshold: 1,566 have numeric settlement values (including all 50 equality cases settling NO), and Scream 7's 15 markets verify a score range of 33–35 (SCR-32 YES, SCR-35 NO). Scream 7 remains excluded from analyses requiring an exact score; its `settlement_value` stays NULL. Kaggle has no unambiguous same-film rows for the current KXRT slate.
+- **Why:** The prior floor default was provisional; Kaggle's internally consistent counts and scores decisively support nearest rounding. A range is sufficient to verify Scream 7's market outcomes but is not an exact score and must not be used as one.
+- **Files:** `src/rt_forecast/models/updater.py`, `tests/test_updater.py`, `LOG.md`; analyzed local `data/rt.db` and Kaggle CSVs (not committed).
+- **Where:** `score-check/v1`. By: Claude, requested by Chris.
+
 ## 2026-12-08: Match and clean Kalshi film titles
 - **What:** Added `rt-match-kalshi-films`, which links KXRT markets to film rows using normalized exact titles and a one-year release-year window. It handles punctuation/colons, diacritics, ampersands, parenthesized title years, and equivalent sequel numbering while leaving ambiguous or outdated same-name titles unlinked; the command reports the match count and unresolved events. Current DB result: 0/111 matched; the catalog's latest release year is 2020. Title extraction now rejects subtitles absent from the event title, strips legacy Rotten Tomatoes score suffixes, flags repeated clean titles on all affected events, and reuses an existing initialized database on reruns. Refreshed KXRT-SEND/DUN/DUNE: SEND now uses `Send Help`; duplicate flags mark both Dune tickers and the duplicate Send Help events.
 - **Why:** Kalshi, Wikidata, and Kaggle film records need a single reliable `film_id` join without accidentally assigning a current sequel to an older same-title film.
