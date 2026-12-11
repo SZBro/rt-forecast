@@ -201,8 +201,18 @@ class SimTrader:
         calibrator_version: str | None = None,
         gate_version: str | None = None,
         gate_reason: str | None = None,
+        decided_at: str | None = None,
     ) -> StepResult:
         """Decide and record one simulated trade (or none). Safe to repeat.
+
+        as_of is the scheduled decision point: the prediction, its logged quote
+        and the duplicate check are keyed on it, so a restart never trades the
+        same point twice. decided_at is when the decision really happens
+        (default as_of; live passes can run late). The quote must still be
+        fresh at decided_at, the market still open, and the trade is placed
+        then, against the cash and caps as of then. Otherwise a pass 50 minutes
+        late could treat a 50-minute-old quote as fresh and book a trade in the
+        past (Chris, #65 review).
 
         With a calibrated probability, both numbers and the calibrator version
         are logged (rule 5) and the trade is decided on the calibrated one.
@@ -210,6 +220,9 @@ class SimTrader:
         a blocked prediction is recorded but never reaches rules.decide().
         """
         _parse(as_of)  # rejects anything but the one UTC format
+        decided_at = decided_at or as_of
+        if _parse(decided_at) < _parse(as_of):
+            raise ValueError(f"decided_at {decided_at} is before as_of {as_of}")
         if (prob_calibrated is None) != (calibrator_version is None):
             raise ValueError("prob_calibrated and calibrator_version come together")
         if gate_reason is not None and gate_version is None:
@@ -241,12 +254,12 @@ class SimTrader:
             close_at = self.conn.execute(
                 "SELECT close_at FROM markets WHERE ticker = ?", (ticker,)
             ).fetchone()[0]
-            if close_at is not None and as_of >= close_at:
+            if close_at is not None and decided_at >= close_at:
                 return StepResult("closed", pid, quote)
-            if _parse(as_of) - _parse(quote.ts) > self.cfg.max_quote_age:
+            if _parse(decided_at) - _parse(quote.ts) > self.cfg.max_quote_age:
                 return StepResult("stale", pid, quote)
 
-            pos = self.positions(as_of)
+            pos = self.positions(decided_at)
             order, reason = decide(
                 prob,
                 quote,
@@ -277,8 +290,8 @@ class SimTrader:
                     order.fee,
                     f"{pid}:{order.side}:buy",
                     order.status,
-                    as_of,
-                    as_of,
+                    decided_at,
+                    decided_at,
                 ),
             )
             return StepResult("trade", pid, quote, order)

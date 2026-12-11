@@ -110,8 +110,13 @@ def forecast_and_trade(
     calibrator: Calibrator | None = None,
     gate: Gate | None = None,
     warmup: bool = False,
+    decided_at: str | None = None,
 ) -> StepResult:
     """Forecast one market at as_of, log it, and maybe record a simulated trade.
+
+    `decided_at` is when the decision actually runs (live: the pass time, which
+    can be later than the scheduled as_of); see SimTrader.step. The backtest
+    leaves it out, so it equals as_of.
 
     With a calibrator (#37), the raw probability goes through it and the trade
     is decided on the calibrated one; both are logged with the calibrator's
@@ -150,4 +155,5 @@ def forecast_and_trade(
         calibrator.version if calibrator is not None else None,
         gate_version,
         gate_reason,
+        decided_at=decided_at,
     )

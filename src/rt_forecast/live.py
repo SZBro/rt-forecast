@@ -20,7 +20,8 @@ One pass at time `now`:
 3. Each due point goes through forecasters.forecast_and_trade() with the
    point's as_of: the same forecaster, calibrator, gate and SimTrader.step()
    as rt-backtest (rule 2). step() logs the prediction (rule 5), skips stale
-   prices (older than max_quote_age at as_of), and records at most one trade.
+   prices (older than max_quote_age at the pass time `now`, which can be up to
+   max_late after as_of), and records at most one trade, placed at `now`.
 4. A row in `live_passes` records the pass: model, calibrator and gate
    versions, what was decided, and the outcome counts.
 
@@ -163,7 +164,11 @@ def run_once(
     points, missed = due_points(conn, tickers, now, hours, max_late)
     result = PassResult(run_id, now, markets=len(tickers), due=len(points), missed=missed)
     for pt in points:
-        step = forecast_and_trade(trader, forecaster, pt.ticker, pt.as_of, calibrator, gate)
+        # Keyed on the scheduled point (no duplicates on restart), but the
+        # quote must be fresh now, and a trade is placed now.
+        step = forecast_and_trade(
+            trader, forecaster, pt.ticker, pt.as_of, calibrator, gate, decided_at=now
+        )
         result.outcomes[step.outcome] += 1
     record_pass(conn, result, forecaster, calibrator, gate)
     return result

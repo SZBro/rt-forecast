@@ -12,6 +12,7 @@ from rt_forecast.db.db import get_connection, init_db
 from rt_forecast.forecasters import PriorOnly
 from rt_forecast.trading.gate import BUCKETS, Bucket, Gate, GateRule
 from rt_forecast.trading.rules import TraderConfig
+from rt_forecast.trading.sim import SimTrader
 
 FIRST_SEEN = "2026-10-01T00:00:00Z"
 SETTLES = "2026-12-14T15:00:00Z"  # live film L1: 3-day point is Dec 11 15:00
@@ -151,6 +152,32 @@ def test_stale_prices_are_skipped(tmp_path):
         preds, trades = rows(conn, r.run_id)
     assert r.outcomes == {"stale": 2}
     assert trades == [] and len(preds) == 2  # still logged (rule 5), never traded
+
+
+def test_a_late_pass_checks_quote_freshness_at_the_pass_time(tmp_path):
+    # Chris's case on #65: the quote is 5 minutes older than the scheduled point,
+    # fresh then. A pass 50 minutes late (inside max_late) must see it as 55
+    # minutes old, over the 30-minute limit, and not trade on it.
+    late = iso_shift(POINT_3D, minutes=50)
+    with closing(make_db(tmp_path / "late.db")) as conn:
+        r = live.run_once(conn, forecaster(), CFG, late)
+        preds, trades = rows(conn, r.run_id)
+    assert (r.due, r.missed) == (2, 2)  # still due: 50 minutes is within max_late
+    assert r.outcomes == {"stale": 2} and trades == []
+    assert {as_of for _, as_of, *_ in preds} == {POINT_3D}  # logged at the scheduled point
+
+
+def test_trades_are_placed_at_the_pass_time_not_in_the_past(conn):
+    r = live.run_once(conn, forecaster(), CFG, NOW)
+    preds, trades = rows(conn, r.run_id)
+    assert trades and all(t[5] == NOW for t in trades)  # placed when the pass ran
+    assert {as_of for _, as_of, *_ in preds} == {POINT_3D}  # predictions keep the point
+
+
+def test_a_decision_cannot_happen_before_its_point(conn):
+    trader = SimTrader(conn, CFG, "live-x", forecaster().version, run_mode="live")
+    with pytest.raises(ValueError, match="before as_of"):
+        trader.step("KXRT-L1-50", POINT_3D, 0.5, decided_at=iso_shift(POINT_3D, minutes=-1))
 
 
 # --- No look-ahead --------------------------------------------------------------------
