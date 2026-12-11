@@ -12,9 +12,11 @@ from rt_forecast.evaluation import bootstrap_ci, bootstrap_diff_ci, brier_score
 from rt_forecast.models.base_rate_prior import (
     base_rate_prior,
     fit_base_rate_prior,
+    mean_inverse_n,
     train_final_scores,
 )
 from rt_forecast.models.market_baseline import market_forecasts
+from rt_forecast.models.updater import _draw_n_final
 from rt_forecast.splits import events_in
 
 NOW = "2026-11-29T00:00:00Z"
@@ -121,6 +123,27 @@ def test_finite_review_count_raises_strength():
     big = fit_base_rate_prior(scores, AS_OF, n_final=1e9, n_final_sd=0)
     small = fit_base_rate_prior(scores, AS_OF, n_final=50, n_final_sd=0)
     assert big.strength < small.strength < big.strength * 1.1
+
+
+def test_moments_match_the_updaters_random_review_count():
+    # With an uncertain N, the fitted prior must reproduce the score spread under the
+    # N distribution the updater actually samples, not under a fixed N (Chris, #30).
+    scores = [20, 45, 60, 75, 90, 95]
+    prior = fit_base_rate_prior(scores, AS_OF, n_final=40, n_final_sd=30)
+    rng = np.random.default_rng(0)
+    sims = 400_000
+    n = _draw_n_final(prior, 0, sims, rng)
+    q = rng.beta(prior.p * prior.strength, (1 - prior.p) * prior.strength, size=sims)
+    final = rng.binomial(n, q) / n
+    s = np.array(scores) / 100
+    assert final.mean() == pytest.approx(s.mean(), abs=0.003)
+    assert final.var() == pytest.approx(s.var(ddof=1), rel=0.02)
+
+
+def test_mean_inverse_n_known_and_uncertain_counts():
+    assert mean_inverse_n(150, 0) == pytest.approx(1 / 150)
+    # Jensen: a random N has E[1/N] > 1/E[N].
+    assert mean_inverse_n(150, 75) > 1 / 150
 
 
 def test_prior_refuses_too_few_films():
