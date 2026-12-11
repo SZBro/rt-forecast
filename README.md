@@ -109,6 +109,19 @@ numbering, then requires an exact normalized title and a release year within
 one year. It reports the matched count and lists unresolved titles; ambiguous
 or differently numbered sequels are left unlinked for manual review.
 
+## Director and genre baselines
+
+After matching KXRT films to Wikidata, run `uv run rt-director-genre-baseline`
+to score director-average and genre-average priors on dev markets at 7 days,
+3 days, and 24 hours before settlement. Each average uses only earlier films
+whose Kalshi settlement was posted by that market's `as_of`. The average sets
+the prior's Fresh probability; its strength and review-count assumptions match
+the prior-only forecast from task #29. The report compares Brier score and log
+loss with both Kalshi's price and that prior-only forecast on the same priced
+markets, with paired film-level confidence intervals for Brier-score
+differences. Films without a linked record or eligible point-in-time history
+are reported as skipped, not assigned a fallback average.
+
 ## Wikidata film metadata
 
 Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:
