@@ -194,9 +194,28 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
 
 ## 7. Test set
 
-**TBD (#44, run once at the end).** The frozen model, calibrator and gate will
-be scored once on the 17 test films, and that number will be reported as it
-comes out.
+**Frozen setup (decided Dec 11, before any test result was seen).** Results
+TBD: `rt-test-eval --final` runs once, after the PR stack is merged, and its
+numbers go here as they come out.
+
+| Part | Frozen choice |
+|---|---|
+| Model | `prior-only-v2-n150-sd75-nearest-sims20000-seed0` |
+| Calibrator | none |
+| Gate | `gate-v1-31307a3a` (built on the raw dev run; closed in all three buckets; file SHA-256 `42181fd9af8b4f0c97bdf0622164a954289647fa30a0ce7c572843ddae8455a5`) |
+| Trader | rt-backtest defaults: $1,000 bankroll, 3% margin, 1/4 Kelly, $50 / $100 / $500 caps, 6-hour stale limit, 25 contracts assumed depth |
+| Declared comparison | the same setup without the gate, in the same run |
+
+Why this setup: on dev, calibration made forward-in-time results worse
+(Brier 0.263 isotonic and 0.264 Platt vs 0.255 raw), so the raw forecast is
+the honest choice. The gate is the trading rule we would actually use. With
+every bucket closed, we expect zero trades on test; the ungated comparison
+shows what trading would have done instead. The LightGBM prior (#36) is not
+ready in time to be frozen, so it is not part of the test run.
+
+```bash
+uv run rt-test-eval --no-calibrator --gate gate-v1-31307a3a --final
+```
 
 ## Suggested dashboard screenshots
 
