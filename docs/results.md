@@ -1,6 +1,6 @@
 # Results so far (draft for the final report, #45)
 
-*Draft of December 9, 2026 (backtest numbers updated Dec 10). All numbers are from the 20 **dev** films, from actual
+*Draft of December 9, 2026 (backtest numbers updated Dec 11). All numbers are from the 20 **dev** films, from actual
 runs on our local database. The test set has not been touched (see the last
 section). Times in tables are hours before Kalshi's scheduled settlement.*
 
@@ -52,7 +52,10 @@ same decision points.
 
 **The forecast (so far).** The only model ready is a *prior-only* forecast: a
 base rate learned from train films (average score about 68%) put through our
-Beta-Binomial updater with zero reviews. **It gives every film the same
+Beta-Binomial updater with zero reviews, with the Tomatometer rounded to
+the nearest whole percent as Rotten Tomatoes does (#33). Its logged version,
+`prior-only-v2-n150-sd75-nearest-sims20000-seed0`, names every setting that
+changes the number. **It gives every film the same
 forecast**: it knows the threshold but nothing about the film. The real
 models, a LightGBM prior from film features (#36) and the review classifier
 (#38), are not done yet.
@@ -93,22 +96,22 @@ are nearly the same bet.
 
 | Before settlement | Markets | Our Brier | Market Brier | Ours − market [90% CI] |
 |---|---|---|---|---|
-| 7 days | 229 | 0.236 | 0.131 | +0.105 [+0.057, +0.151] |
+| 7 days | 229 | 0.236 | 0.131 | +0.105 [+0.059, +0.149] |
 | 3 days | 290 | 0.256 | 0.028 | +0.228 [+0.195, +0.261] |
-| 24 hours | 303 | 0.267 | 0.013 | +0.254 [+0.224, +0.286] |
-| All | 822 | 0.255 | 0.051 | +0.203 [+0.171, +0.236] |
+| 24 hours | 303 | 0.268 | 0.013 | +0.254 [+0.224, +0.286] |
+| All | 822 | 0.255 | 0.051 | +0.204 [+0.171, +0.236] |
 
 The market wins at every horizon, and every interval is far from zero. The
 gap grows toward settlement because the market sees reviews come in and we
 don't. On "contested" markets (price between 5% and 95%) at 7 days, ours is
-0.296 against the market's 0.204.
+0.297 against the market's 0.204.
 
 ### 4b. Calibration: in-sample vs cross-validated
 
 | Calibrator | In-sample Brier (gain vs raw) | Leave-one-film-out Brier (gain vs raw [90% CI]) | Forward in time, 14 films |
 |---|---|---|---|
 | Raw (none) | 0.255 | 0.255 | 0.253 |
-| Isotonic | 0.222 (−0.032) | 0.250 (−0.005 [−0.019, +0.010]) | 0.261 (worse) |
+| Isotonic | 0.222 (−0.033) | 0.250 (−0.005 [−0.019, +0.010]) | 0.261 (worse) |
 | Platt | 0.236 (−0.019) | 0.252 (−0.003 [−0.018, +0.013]) | 0.265 (worse) |
 | Market | 0.051 | 0.051 | 0.049 |
 
@@ -123,24 +126,24 @@ adds nothing to the price.
 
 | Run | Trades | Money spent (incl. fees) | P&L | Return on money spent |
 |---|---|---|---|---|
-| Raw prior-only | 653 | $1,899.00 | −$679.00 | −35.8% |
+| Raw prior-only | 648 | $1,896.37 | −$672.37 | −35.5% |
 | Isotonic, in-sample (flattering) | 634 | $1,580.10 | −$159.10 | −10.1% |
-| Isotonic, forward in time (honest) | 621 | $1,724.69 | −$507.69 | −29.4% |
-| Platt, in-sample (flattering) | 653 | $1,407.27 | −$313.27 | −22.3% |
-| Platt, forward in time (honest) | 652 | $1,592.61 | −$549.61 | −34.5% |
-| Raw + gate `gate-v1-60b42a10` | **0** | $0 | **$0** | n/a |
-| Isotonic forward in time + gate `gate-v1-d933a368` | **0** | $0 | **$0** | n/a |
+| Isotonic, forward in time (honest) | 620 | $1,721.57 | −$503.57 | −29.3% |
+| Platt, in-sample (flattering) | 653 | $1,407.74 | −$312.74 | −22.2% |
+| Platt, forward in time (honest) | 651 | $1,588.79 | −$546.79 | −34.4% |
+| Raw + gate `gate-v1-31307a3a` | **0** | $0 | **$0** | n/a |
+| Isotonic forward in time + gate `gate-v1-6c9f1918` | **0** | $0 | **$0** | n/a |
 
 An earlier draft used leave-one-film-out folds here and showed −$278.54
 (isotonic) and −$440.10 (Platt). Chris caught in review that those folds
 learned from films settling later; the honest forward-in-time numbers are
-about $230 and $110 worse. (Brier: isotonic 0.263, Platt 0.264, vs raw 0.255.)
+about $225 and $105 worse. (Brier: isotonic 0.263, Platt 0.264, vs raw 0.255.)
 
 Every ungated version loses money. Calibration loses less mainly because it
 pulls forecasts toward the middle, so bets get smaller, not better. With the
 gate, the trader sits out completely: none of the three horizon buckets comes
-close to the rule (the model is worse than the market by 0.105 to 0.255 Brier,
-not better by 0.01). The Platt forward-in-time gate (`gate-v1-33204e87`) is
+close to the rule (the model is worse than the market by 0.105 to 0.254 Brier,
+not better by 0.01). The Platt forward-in-time gate (`gate-v1-8e041420`) is
 closed everywhere too. All 909 forecasts are still logged, marked "gated".
 
 ### 4d. Live job
@@ -156,7 +159,7 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
 
 1. **In-sample evaluation inflates gains.** Isotonic calibration's Brier gain
    was 0.032 in-sample and 0.005 leave-one-film-out. Its P&L was −$159
-   in-sample, −$279 leave-one-film-out and −$508 forward in time. Look-ahead
+   in-sample, −$279 leave-one-film-out and −$504 forward in time. Look-ahead
    can hide in the validation scheme itself: leave-one-film-out never sees
    the film being scored, but it does see later films. Every backtest number
    we report is forward in time, and the others are shown only to make this

@@ -105,7 +105,7 @@ def test_gate_is_built_from_dev_films_only(conn):
     g = build_gate(conn, RUN, LOOSE)
     assert g.fit_split == "dev"
     assert g.fit_films == events_in(conn, "dev")
-    assert g.model_version == PriorOnly().version and g.calibrator_version is None
+    assert g.model_version == PriorOnly(n_sims=2000).version and g.calibrator_version is None
 
 
 def test_test_results_never_change_the_gate(conn):
