@@ -94,7 +94,12 @@ def timeline(conn: sqlite3.Connection, events: list[str], hours: tuple[int, ...]
     as_of = scheduled settlement minus each horizon, but never after close_at
     (the market baseline's rule). Uses only contract terms (settles_at,
     close_at), which are known when the market opens.
+
+    Every horizon must be positive: 0 or less would put as_of at or after
+    scheduled settlement, and then it is no longer a pre-settlement backtest.
     """
+    if any(h <= 0 for h in hours):
+        raise ValueError(f"every horizon must be a positive number of hours, got {hours}")
     if not events:
         return []
     marks = ",".join("?" * len(events))
@@ -192,11 +197,12 @@ class FilmRow:
     scored: int = 0
     trades: int = 0
     open_trades: int = 0  # market not settled (or voided): no P&L yet
-    contracts: float = 0.0
-    cost: float = 0.0
-    fees: float = 0.0
+    contracts: float = 0.0  # all trades, open or settled
+    cost: float = 0.0  # all trades: money spent is spent, settled or not
+    fees: float = 0.0  # all trades
+    open_cost: float = 0.0  # cost + fees still tied up in open trades
     payout: float = 0.0
-    pnl: float = 0.0
+    pnl: float = 0.0  # realized: settled trades only
     brier_ours: float | None = None
     brier_market: float | None = None
 
@@ -221,7 +227,17 @@ class Report:
 
     @property
     def spent(self) -> float:
+        """Cost + fees of every trade, including ones still open."""
         return sum(f.cost + f.fees for f in self.films)
+
+    @property
+    def open_cost(self) -> float:
+        return sum(f.open_cost for f in self.films)
+
+    @property
+    def settled_spent(self) -> float:
+        """What the realized P&L was earned on: the denominator for return."""
+        return self.spent - self.open_cost
 
 
 def scored_predictions(conn: sqlite3.Connection, run_id: str) -> list[Scored]:
@@ -272,14 +288,16 @@ def film_rows(conn: sqlite3.Connection, run_id: str, scored: list[Scored]) -> li
     ):
         f = films[event]
         f.trades += 1
-        if result is None:
-            f.open_trades += 1
-            continue
         f.contracts += contracts
         f.cost += contracts * price
         f.fees += fee
+        if result is None:
+            # Spent, but not won or lost yet: count the money, not a P&L.
+            f.open_trades += 1
+            f.open_cost += contracts * price + fee
+            continue
         f.payout += contracts if result == side else 0.0
-        f.pnl = f.payout - f.cost - f.fees
+        f.pnl = f.payout - (f.cost + f.fees - f.open_cost)
     for f in films.values():
         mine = [s for s in scored if s.event == f.event]
         f.scored = len(mine)
@@ -353,11 +371,19 @@ def format_report(r: Report, bankroll: float) -> str:
     if r.spent:
         fees = sum(f.fees for f in r.films)
         payout = sum(f.payout for f in r.films)
-        lines += [
-            f"Spent ${r.spent:,.2f} (fees ${fees:,.2f}) -> paid out ${payout:,.2f}",
-            f"P&L ${r.pnl:,.2f} ({r.pnl / r.spent:+.1%} on money spent); "
-            f"bankroll ${bankroll:,.2f} -> ${bankroll + r.pnl:,.2f}",
-        ]
+        lines.append(f"Spent ${r.spent:,.2f} (fees ${fees:,.2f}), open trades included")
+        if r.settled_spent:
+            lines.append(
+                f"Settled: ${r.settled_spent:,.2f} spent -> paid out ${payout:,.2f}; "
+                f"P&L ${r.pnl:,.2f} ({r.pnl / r.settled_spent:+.1%} on settled spend)"
+            )
+        if r.open_cost:
+            lines.append(f"Open: ${r.open_cost:,.2f} still in positions not yet settled")
+        cash = bankroll + r.pnl - r.open_cost
+        lines.append(
+            f"Bankroll ${bankroll:,.2f} -> ${cash:,.2f} cash"
+            + (f" + ${r.open_cost:,.2f} open at cost" if r.open_cost else "")
+        )
 
     lines += ["", "Per film:", "  film                 preds trades     P&L   Brier ours  mkt"]
     for f in r.films:
@@ -387,10 +413,23 @@ def save_report(r: Report, text: str, report_dir: Path) -> tuple[Path, Path]:
 # --- CLI -------------------------------------------------------------------------
 
 
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number of hours, got {value}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Backtest a forecast through the sim trader.")
     parser.add_argument("--split", choices=ALLOWED_SPLITS, default="dev")
-    parser.add_argument("--hours", type=int, nargs="+", default=list(HORIZONS_HOURS))
+    parser.add_argument(
+        "--hours",
+        type=_positive_int,
+        nargs="+",
+        default=list(HORIZONS_HOURS),
+        help="hours before scheduled settlement (each > 0)",
+    )
     parser.add_argument("--n-final", type=float, default=DEFAULT_N_FINAL)
     parser.add_argument("--n-final-sd", type=float, default=DEFAULT_N_FINAL_SD)
     parser.add_argument("--assume-depth", type=float, default=25.0)

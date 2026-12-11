@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up items shaped like the NPR movies feed (no real article text). -->
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+  <title>Movies - Test Feed</title>
+  <link>https://www.npr.example/</link>
+  <description>test</description>
+  <item>
+    <title>‘I Play Rocky’ and ‘Elsinore’ can’t land a test punch</title>
+    <link>https://www.npr.example/2026/11/18/nx-1/elsinore-i-play-rocky-review</link>
+    <guid>https://www.npr.example/2026/11/18/nx-1/elsinore-i-play-rocky-review</guid>
+    <dc:creator>Test Reviewer</dc:creator>
+    <pubDate>Wed, 18 Nov 2026 12:00:00 -0500</pubDate>
+    <description>Two films in one review.</description>
+  </item>
+  <item>
+    <title>17 films to see before New Year's, a test roundup</title>
+    <link>https://www.npr.example/2026/11/27/nx-2/avengers-doomsday-dune-part-three-and-more</link>
+    <dc:creator>Test Reviewer</dc:creator>
+    <pubDate>Fri, 27 Nov 2026 07:00:00 -0500</pubDate>
+    <description>Mentions Dune: Part Three and Avengers: Doomsday.</description>
+  </item>
+  <item>
+    <title>A test thriller that no market covers</title>
+    <link>https://www.npr.example/2026/12/01/nx-3/unknown-film-review</link>
+    <dc:creator>Other Reviewer</dc:creator>
+    <pubDate>Tue, 01 Dec 2026 13:34:34 -0500</pubDate>
+    <description>Not a KXRT film.</description>
+  </item>
+</channel>
+</rss>

@@ -48,6 +48,10 @@ def test_tomatometer_rounding(fresh, total, floor, nearest):
     assert tomatometer(fresh, total, "nearest") == nearest
 
 
+def test_tomatometer_defaults_to_nearest():
+    assert tomatometer(159, 200) == 80
+
+
 def test_tomatometer_rejects_bad_input():
     with pytest.raises(ValueError):
         tomatometer(5, 0)
@@ -95,6 +99,16 @@ def test_n_reached_gives_certain_answer():
     )
 
 
+def test_probability_helpers_default_to_nearest():
+    pr = prior(n_final=200)
+    observed = counts(159, 41)
+    thresholds = [79, 79.5]
+    expected = {79.0: 1.0, 79.5: 1.0}
+
+    assert prob_above(pr, observed, thresholds, T1) == expected
+    assert exact_prob_above(pr, observed, thresholds, T1) == pytest.approx(expected)
+
+
 def test_more_reviews_than_expected_counts_as_final():
     # N can't be below the reviews already in: 90 Fresh of 120 is 75.
     probs = prob_above(prior(n_final=100), counts(90, 30), [74, 75], T1)
@@ -116,8 +130,12 @@ def test_symmetric_case_is_a_coin_flip():
     # Fresh, which is exactly as likely as fewer than half.
     pr = prior(p=0.5, strength=10, n_final=301)
     c = counts(50, 50)
-    assert exact_prob_above(pr, c, [49], T1)[49] == pytest.approx(0.5, abs=1e-9)
-    assert prob_above(pr, c, [49], T1)[49] == pytest.approx(0.5, abs=0.015)
+    assert exact_prob_above(pr, c, [49], T1, rounding="floor")[49] == pytest.approx(
+        0.5, abs=1e-9
+    )
+    assert prob_above(pr, c, [49], T1, rounding="floor")[49] == pytest.approx(
+        0.5, abs=0.015
+    )
 
 
 @pytest.mark.parametrize(

@@ -28,7 +28,7 @@ from rt_forecast.models.base_rate_prior import (
     DEFAULT_N_FINAL_SD,
     base_rate_prior,
 )
-from rt_forecast.models.updater import DEFAULT_SIMS, ReviewCounts, prob_above
+from rt_forecast.models.updater import DEFAULT_SIMS, ROUNDING_RULES, ReviewCounts, prob_above
 from rt_forecast.trading.sim import SimTrader, StepResult
 
 if TYPE_CHECKING:
@@ -65,12 +65,22 @@ class PriorOnly:
         n_final_sd: float = DEFAULT_N_FINAL_SD,
         n_sims: int = DEFAULT_SIMS,
         seed: int = 0,
+        rounding: str = "nearest",
     ):
+        if rounding not in ROUNDING_RULES:
+            raise ValueError(f"rounding must be one of {ROUNDING_RULES}, got {rounding!r}")
         self.n_final = n_final
         self.n_final_sd = n_final_sd
         self.n_sims = n_sims
         self.seed = seed
-        self.version = f"prior-only-v1-n{n_final:g}-sd{n_final_sd:g}"
+        self.rounding = rounding
+        # Every setting that changes the number is in the version (rule 5): two
+        # runs with different settings must never share a version or a run_id.
+        # v2: rounding (#33 switched the default from floor to nearest),
+        # simulation count and seed joined the name.
+        self.version = (
+            f"prior-only-v2-n{n_final:g}-sd{n_final_sd:g}-{rounding}-sims{n_sims}-seed{seed}"
+        )
         self._cache: dict = {}  # same prior + same threshold -> same simulation
 
     def prob(self, conn: sqlite3.Connection, ticker: str, as_of: str) -> float:
@@ -80,7 +90,13 @@ class PriorOnly:
         if key not in self._cache:
             no_reviews = ReviewCounts(fresh=0, rotten=0, as_of=as_of)
             self._cache[key] = prob_above(
-                prior, no_reviews, [threshold], as_of, n_sims=self.n_sims, seed=self.seed
+                prior,
+                no_reviews,
+                [threshold],
+                as_of,
+                n_sims=self.n_sims,
+                seed=self.seed,
+                rounding=self.rounding,
             )[threshold]
         return float(self._cache[key])
 

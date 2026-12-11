@@ -4,9 +4,10 @@ from contextlib import closing
 
 import httpx
 
-from rt_forecast.collectors.kalshi import KalshiClient
+from rt_forecast.collectors.kalshi import Event, KalshiClient
 from rt_forecast.collectors.kalshi_titles import (
     TitleExtractor,
+    _clean_title,
     _release_date,
     _title_odd_cases,
 )
@@ -39,6 +40,37 @@ def test_title_odd_cases_identify_requested_patterns():
     assert _title_odd_cases(None) == ["missing_clean_title"]
 
 
+def test_clean_title_uses_subtitle_only_when_it_appears_in_event_title():
+    event = Event(
+        "KXRT-SEND",
+        "KXRT",
+        '"Send Help" Rotten Tomatoes score?',
+        "Feb 2, 2026",
+        {},
+    )
+    assert _clean_title(event) == ("Send Help", True)
+
+    event = Event(
+        "KXRT-FILM",
+        "KXRT",
+        "Film (2026): Rotten Tomatoes score",
+        "Film (2026)",
+        {},
+    )
+    assert _clean_title(event) == ("Film (2026)", False)
+
+
+def test_clean_title_fallback_strips_supported_rotten_tomatoes_suffixes():
+    for event_title in (
+        '"Send Help" Rotten Tomatoes score?',
+        "Send Help: Rotten Tomatoes score",
+        "Send Help · Rotten Tomatoes score",
+        "Send Help | Rotten Tomatoes score?",
+    ):
+        event = Event("KXRT-SEND", "KXRT", event_title, "Feb 2, 2026", {})
+        assert _clean_title(event) == ("Send Help", True)
+
+
 def test_extract_saves_clean_title_date_odd_cases_and_raw_response(tmp_path):
     db_path = init_db(tmp_path / "rt.db")
     with closing(get_connection(db_path)) as conn:
@@ -47,7 +79,7 @@ def test_extract_saves_clean_title_date_odd_cases_and_raw_response(tmp_path):
             "event": {
                 "event_ticker": "KXRT-TEST",
                 "series_ticker": "KXRT",
-                "title": "Scream 7: Year One · Rotten Tomatoes score",
+                "title": "Scream 7: Year One (2028) · Rotten Tomatoes score",
                 "sub_title": "Scream 7: Year One (2028)",
             }
         }
@@ -82,6 +114,61 @@ def test_extract_saves_clean_title_date_odd_cases_and_raw_response(tmp_path):
             "SELECT file_path FROM raw_fetches WHERE id = ?", (row["raw_fetch_id"],)
         ).fetchone()
         assert fetch["file_path"].startswith("kalshi/")
+
+
+def test_duplicate_titles_are_flagged_on_both_events(tmp_path):
+    db_path = init_db(tmp_path / "rt.db")
+    with closing(get_connection(db_path)) as conn:
+        insert_market(conn, "KXRT-DUN", "2026-09-22T14:00:00Z")
+        insert_market(conn, "KXRT-DUNE", "2026-09-21T14:00:00Z")
+        conn.execute(
+            """INSERT INTO kalshi_events
+                   (event_ticker, series_ticker, kalshi_title, clean_title, settles_at,
+                    release_date, release_date_method, odd_cases, updated_at)
+               VALUES ('KXRT-DUN', 'KXRT', ?, 'Dune: Part Three', ?, NULL, NULL, ?, ?)""",
+            (
+                '"Dune: Part Three" Rotten Tomatoes score?',
+                "2026-09-22T14:00:00Z",
+                '["title_has_colon", "settlement_not_monday"]',
+                "2026-01-01T00:00:00Z",
+            ),
+        )
+        conn.commit()
+
+        def fake_api(request):
+            ticker = request.url.path.rsplit("/", 1)[-1]
+            assert ticker == "KXRT-DUNE"
+            return httpx.Response(
+                200,
+                json={
+                    "event": {
+                        "event_ticker": "KXRT-DUNE",
+                        "series_ticker": "KXRT",
+                        "title": "Dune: Part Three: Rotten Tomatoes score",
+                        "sub_title": "Dune: Part Three",
+                    }
+                },
+            )
+
+        with KalshiClient(
+            tmp_path / "raw",
+            transport=httpx.MockTransport(fake_api),
+            min_interval_s=0,
+            sleep=lambda _: None,
+        ) as client:
+            result = TitleExtractor(conn, client).extract({"KXRT-DUNE"})
+
+        assert result.odd_cases["KXRT-DUN"] == (
+            "title_has_colon",
+            "settlement_not_monday",
+            "duplicate_title",
+        )
+        assert result.odd_cases["KXRT-DUNE"] == ("title_has_colon", "duplicate_title")
+        rows = conn.execute(
+            "SELECT event_ticker, clean_title, odd_cases FROM kalshi_events ORDER BY event_ticker"
+        ).fetchall()
+        assert [row["clean_title"] for row in rows] == ["Dune: Part Three", "Dune: Part Three"]
+        assert all("duplicate_title" in row["odd_cases"] for row in rows)
 
 
 def test_non_monday_settlement_is_saved_without_release_date(tmp_path):
