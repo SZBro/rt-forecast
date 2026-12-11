@@ -122,6 +122,24 @@ markets, with paired film-level confidence intervals for Brier-score
 differences. Films without a linked record or eligible point-in-time history
 are reported as skipped, not assigned a fallback average.
 
+## Review classifier baseline
+
+Run `uv run rt-review-classifier` to train the Fresh/Rotten TF-IDF + logistic
+regression baseline and evaluate its probability calibration on a historical
+Kaggle holdout. Films released before 2016 train the model; films released in
+2016 or later are dev. Training reviews must also be published before 2016, and
+dev reviews on or after 2016; rows that cross the cutoff or lack a review date
+are excluded. A film's reviews always stay together, and the saved artifact is
+fitted only on the training films. The Kaggle historical dev cohort is separate
+from the canonical 2026 Kalshi dev split, which has no labeled reviews in the
+current dataset.
+
+The report includes accuracy, Brier score, log loss, and a reliability table
+for Fresh probabilities. The train-only model is saved to
+`data/models/review_classifier.joblib`; `ReviewClassifier.load()` and
+`predict_label()` provide the interface for labeling incoming RSS review text.
+Use `--movies`, `--reviews`, `--dev-start`, and `--output` to override defaults.
+
 ## Wikidata film metadata
 
 Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:
