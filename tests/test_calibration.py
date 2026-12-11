@@ -102,9 +102,9 @@ def test_platt_never_turns_the_model_upside_down():
 
 
 def test_fit_points_are_dev_only(conn):
-    raw_run(conn)
+    forecaster = raw_run(conn)
     version, points = load_fit_points(conn, RUN)
-    assert version == PriorOnly().version
+    assert version == forecaster.version
     assert {pt.event for pt in points} == set(DEV)
     cal = fit_calibrator(points, "isotonic", version, RUN)
     assert cal.fit_split == "dev" and cal.fit_films == sorted(DEV)

@@ -8,6 +8,7 @@ import pytest
 from rt_forecast.backtest import (
     Point,
     build_report,
+    format_report,
     main,
     make_run_id,
     replay,
@@ -87,8 +88,11 @@ def conn(tmp_path):
         yield conn
 
 
+FAST = {"n_sims": 2000}  # fewer simulations keep the tests quick
+
+
 def run(conn, cfg=CFG, run_id="bt-test"):
-    forecaster = PriorOnly(n_sims=2000)
+    forecaster = PriorOnly(**FAST)
     trader = SimTrader(conn, cfg, run_id, forecaster.version)
     points = timeline(conn, events_in(conn, "dev"), HOURS)
     return replay(conn, trader, forecaster, points), points
@@ -118,7 +122,7 @@ def test_every_point_is_logged_with_version_and_market_price(conn):
     assert len(preds) == len(points) == len(DEV) * len(THRESHOLDS) * len(HOURS)
     assert sum(outcomes.values()) == len(points)
     for _ticker, _as_of, version, prob, bid, ask in preds:
-        assert version == PriorOnly().version
+        assert version == PriorOnly(**FAST).version
         assert 0 <= prob <= 1
         assert (bid, ask) == (0.40, 0.50)
     assert trades  # the prior disagrees with a 0.40/0.50 market, so it trades
@@ -229,6 +233,41 @@ def test_run_id_changes_with_model_and_settings():
     assert a != make_run_id("dev", PriorOnly(), TraderConfig(margin=0.05), HOURS)
 
 
+@pytest.mark.parametrize(
+    "setting", [{"n_sims": 2000}, {"seed": 1}, {"rounding": "floor"}, {"n_final_sd": 50}]
+)
+def test_every_setting_that_changes_the_number_changes_the_version(setting):
+    # Rule 5: same version must mean same model, or a rerun reuses a run_id
+    # and either fails on a probability conflict or silently keeps old numbers.
+    assert PriorOnly(**setting).version != PriorOnly().version
+    assert make_run_id("dev", PriorOnly(**setting), CFG, HOURS) != make_run_id(
+        "dev", PriorOnly(), CFG, HOURS
+    )
+
+
+def test_unknown_rounding_rule_is_refused():
+    with pytest.raises(ValueError, match="rounding"):
+        PriorOnly(rounding="ceil")
+
+
+@pytest.mark.parametrize("bad", [0, -24])
+def test_non_positive_horizons_are_refused(conn, bad):
+    # as_of at or after scheduled settlement is not a pre-settlement backtest.
+    with pytest.raises(ValueError, match="positive"):
+        timeline(conn, events_in(conn, "dev"), (24, bad))
+
+
+@pytest.mark.parametrize("bad", ["0", "-24"])
+def test_cli_refuses_non_positive_hours(tmp_path, monkeypatch, capsys, bad):
+    make_db(tmp_path / "rt.db").close()
+    monkeypatch.setenv("RT_DB_PATH", str(tmp_path / "rt.db"))
+    with pytest.raises(SystemExit):
+        main(["--report-dir", str(tmp_path / "reports"), "--hours", "24", bad])
+    assert "positive" in capsys.readouterr().err
+    with closing(get_connection(tmp_path / "rt.db")) as c:
+        assert c.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == 0
+
+
 def test_forecaster_version_must_match_logged_version(conn):
     trader = SimTrader(conn, CFG, "bt-x", "some-other-model")
     with pytest.raises(ValueError, match="model_version"):
@@ -273,6 +312,33 @@ def test_report_pnl_and_brier_match_the_log(conn):
     assert r.trades == len(trades) == outcomes["trade"]
     assert r.pnl == pytest.approx(pnl)
     assert len(r.films) == 2 and sum(f.trades for f in r.films) == r.trades
+
+
+def test_open_trades_count_as_spent_but_not_as_pnl(conn):
+    outcomes, _ = run(conn)
+    _, trades = logged(conn)
+    open_ticker = trades[0][0]
+    conn.execute("UPDATE markets SET result = NULL WHERE ticker = ?", (open_ticker,))
+    r = build_report(conn, "bt-test", 2, outcomes)
+
+    result = dict(conn.execute("SELECT ticker, result FROM markets").fetchall())
+    spent = sum(n * price + fee for _, _, _, n, price, fee in trades)
+    open_cost = sum(n * price + fee for t, _, _, n, price, fee in trades if t == open_ticker)
+    pnl = sum(
+        (n if result[t] == side else 0) - n * price - fee
+        for t, _, side, n, price, fee in trades
+        if t != open_ticker
+    )
+    assert open_cost > 0
+    assert r.spent == pytest.approx(spent)  # open money was still spent
+    assert r.open_cost == pytest.approx(open_cost)
+    assert r.settled_spent == pytest.approx(spent - open_cost)
+    assert r.pnl == pytest.approx(pnl)  # no win or loss booked for the open trade
+
+    text = format_report(r, bankroll=1000.0)
+    assert f"Spent ${spent:,.2f}" in text
+    assert f"Open: ${open_cost:,.2f}" in text
+    assert f"-> ${1000 + pnl - open_cost:,.2f} cash" in text
     # Our Brier is our logged probabilities against the results.
     assert brier_score([s.ours for s in r.scored], [s.y for s in r.scored]) == pytest.approx(
         sum((s.ours - s.y) ** 2 for s in r.scored) / len(r.scored)

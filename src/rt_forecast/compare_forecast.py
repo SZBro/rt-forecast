@@ -176,19 +176,33 @@ def main() -> None:
                     conn, args.split, HORIZONS_HOURS[0], n_final=n, n_final_sd=sd
                 )
                 sensitivity.append((n, sd, rows))
-        prior, n_train = base_rate_prior(
-            conn,
-            max(r.as_of for rows, _ in results.values() for r in rows),
-            args.n_final,
-            args.n_final_sd,
-        )
+        # The prior is refit at every as_of from the train films settled by then, so
+        # it can differ between films and horizons. Show its range per horizon.
+        prior_ranges = {}
+        for h, (rows, _) in results.items():
+            fits = (
+                [
+                    base_rate_prior(conn, as_of, args.n_final, args.n_final_sd)
+                    for as_of in (min(r.as_of for r in rows), max(r.as_of for r in rows))
+                ]
+                if rows
+                else []
+            )
+            prior_ranges[h] = fits
 
     print(f"Prior-only forecast vs Kalshi on {args.split}: {n_events} films")
     print(
-        f"Prior (from {n_train} train films): p = {prior.p:.3f} (mean score {100 * prior.p:.1f}), "
-        f"strength = {prior.strength:.2f} pseudo-reviews; "
+        f"Prior refit at each as_of from train films settled by then; "
         f"review count {args.n_final:.0f} (sd {args.n_final_sd:.0f}); zero reviews used"
     )
+    for h, fits in prior_ranges.items():
+        if not fits:
+            continue
+        (first, n_first), (last, n_last) = fits
+        print(
+            f"  {h:4d}h: {n_first}-{n_last} train films, p = {first.p:.3f}-{last.p:.3f}, "
+            f"strength = {first.strength:.2f}-{last.strength:.2f} pseudo-reviews"
+        )
     print("Lower is better. diff = ours - market, with a 90% film-level bootstrap CI;")
     print("an interval entirely above 0 means the market is clearly better.\n")
     head = "before  markets films  Brier: ours  mkt   diff [90% CI]       log loss: ours  mkt"
@@ -203,7 +217,10 @@ def main() -> None:
         print(f"{h:4d}h  {_fmt(score_rows(c))}" if c else f"{h:4d}h  none")
 
     rows = results[HORIZONS_HOURS[0]][0]
-    print(f"\nCalibration of our forecast (same at every horizon; shown at {HORIZONS_HOURS[0]}h):")
+    print(
+        f"\nCalibration of our forecast at {HORIZONS_HOURS[0]}h "
+        "(other horizons differ only through the refit prior above):"
+    )
     print("forecast bin   markets  avg forecast  actually YES")
     for b in calibration_table([r.ours_p for r in rows], [r.y for r in rows], args.bins):
         print(f"{b.lo:.1f} - {b.hi:.1f}   {b.n:7d}  {b.mean_forecast:12.2f}  {b.frac_yes:12.2f}")

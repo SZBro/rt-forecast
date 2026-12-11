@@ -38,6 +38,10 @@ from rt_forecast.db.db import (
 log = logging.getLogger("rt_forecast.kalshi_titles")
 
 _YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+_RT_TITLE_SUFFIX = re.compile(
+    r"(?:\s*[·|:]\s*|\s+)Rotten Tomatoes score\??\s*$",
+    re.IGNORECASE,
+)
 _NUMBERED_TITLE = re.compile(
     r"\b(?:\d{1,2}|II|III|IV|V|VI|VII|VIII|IX|X)\b"
     r"|\b(?:part|chapter|volume|vol\.?)\s+(?:\d+|[ivxlcdm]+)\b",
@@ -59,12 +63,17 @@ class ExtractionResult:
 
 
 def _clean_title(event: Event) -> tuple[str | None, bool]:
-    """Prefer Kalshi's subtitle; fall back to its event title without the suffix."""
+    """Use a subtitle only when it occurs in the event title; otherwise clean the title."""
     subtitle = event.sub_title.strip()
-    if subtitle:
+    event_title = event.title.strip()
+    compact_subtitle = " ".join(subtitle.split()).casefold()
+    compact_event_title = " ".join(event_title.split()).casefold()
+    if compact_subtitle and compact_subtitle in compact_event_title:
         return subtitle, False
-    title = event.title.strip()
-    cleaned = re.sub(r"\s*[·|]\s*Rotten Tomatoes score\s*$", "", title, flags=re.IGNORECASE)
+
+    cleaned = _RT_TITLE_SUFFIX.sub("", event_title).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in "\"'“”‘’":
+        cleaned = cleaned[1:-1].strip()
     return (cleaned or None), bool(cleaned)
 
 
@@ -79,6 +88,40 @@ def _title_odd_cases(title: str | None) -> list[str]:
     if _NUMBERED_TITLE.search(title):
         cases.append("numbered_or_sequel_title")
     return cases
+
+
+def _refresh_duplicate_title_cases(conn: sqlite3.Connection) -> set[str]:
+    """Keep duplicate_title flags accurate across all extracted KXRT events."""
+    rows = conn.execute(
+        """SELECT event_ticker, clean_title, odd_cases
+           FROM kalshi_events
+           WHERE series_ticker = ?""",
+        (SERIES,),
+    ).fetchall()
+    by_title: dict[str, list[str]] = {}
+    for row in rows:
+        title = " ".join((row["clean_title"] or "").split()).casefold()
+        if title:
+            by_title.setdefault(title, []).append(row["event_ticker"])
+    duplicate_tickers = {
+        ticker for tickers in by_title.values() if len(tickers) > 1 for ticker in tickers
+    }
+
+    now = utc_now_iso()
+    for row in rows:
+        cases = json.loads(row["odd_cases"])
+        cases = [case for case in cases if case != "duplicate_title"]
+        if row["event_ticker"] in duplicate_tickers:
+            cases.append("duplicate_title")
+        if cases != json.loads(row["odd_cases"]):
+            conn.execute(
+                """UPDATE kalshi_events
+                   SET odd_cases = ?, updated_at = ?
+                   WHERE event_ticker = ?""",
+                (json.dumps(cases), now, row["event_ticker"]),
+            )
+    conn.commit()
+    return duplicate_tickers
 
 
 def _event_metadata(conn: sqlite3.Connection) -> dict[str, tuple[str | None, int]]:
@@ -140,6 +183,7 @@ class TitleExtractor:
 
         selected = sorted(events) if events else sorted(metadata)
         result = ExtractionResult()
+        saved_tickers = []
         unknown = set(selected) - metadata.keys()
         if unknown:
             result.errors.append(f"events not found in the backfill: {', '.join(sorted(unknown))}")
@@ -163,13 +207,18 @@ class TitleExtractor:
                 continue
 
             result.saved += 1
-            row = self.conn.execute(
-                "SELECT clean_title, odd_cases FROM kalshi_events WHERE event_ticker = ?",
-                (ticker,),
-            ).fetchone()
-            cases = tuple(json.loads(row["odd_cases"]))
-            if cases:
-                result.odd_cases[ticker] = cases
+            saved_tickers.append(ticker)
+
+        if saved_tickers:
+            duplicate_tickers = _refresh_duplicate_title_cases(self.conn)
+            for ticker in sorted(set(saved_tickers) | duplicate_tickers):
+                row = self.conn.execute(
+                    "SELECT odd_cases FROM kalshi_events WHERE event_ticker = ?",
+                    (ticker,),
+                ).fetchone()
+                cases = tuple(json.loads(row["odd_cases"]))
+                if cases:
+                    result.odd_cases[ticker] = cases
         return result
 
     def _save_event(
@@ -250,8 +299,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    init_db(args.db)
-    result = extract_titles(args.db, args.raw_dir, set(args.event) if args.event else None)
+    db_path = args.db or default_db_path()
+    if not db_path.is_file():
+        init_db(db_path)
+    else:
+        with closing(get_connection(db_path)) as conn:
+            initialized = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kalshi_events'"
+            ).fetchone()
+        if initialized is None:
+            init_db(db_path)
+    result = extract_titles(db_path, args.raw_dir, set(args.event) if args.event else None)
     print(f"Saved metadata for {result.saved} events.")
     if result.odd_cases:
         print("Odd cases to review:")
