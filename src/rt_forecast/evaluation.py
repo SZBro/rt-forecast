@@ -175,25 +175,3 @@ def _interval(scores, level: float) -> tuple[float, float]:
     tail = (1 - level) / 2
     lo, hi = np.quantile(np.asarray(scores), [tail, 1 - tail])
     return float(lo), float(hi)
-
-
-def bootstrap_diff_ci(
-    metric, p_a, p_b, y, groups, n_resamples: int = 2000, level: float = 0.90, seed: int = 0
-) -> tuple[float, float]:
-    """Film-level paired confidence interval for metric(p_a, y) - metric(p_b, y)."""
-    p_a, y = _as_arrays(p_a, y)
-    p_b, _ = _as_arrays(p_b, y)
-    groups = np.asarray(groups)
-    if groups.shape != p_a.shape:
-        raise ValueError("groups must have one entry per forecast")
-    films = np.unique(groups)
-    members = [np.flatnonzero(groups == film) for film in films]
-    rng = np.random.default_rng(seed)
-    scores = np.empty(n_resamples)
-    for i in range(n_resamples):
-        drawn = rng.integers(0, len(films), size=len(films))
-        rows = np.concatenate([members[d] for d in drawn])
-        scores[i] = metric(p_a[rows], y[rows]) - metric(p_b[rows], y[rows])
-    tail = (1 - level) / 2
-    lo, hi = np.quantile(scores, [tail, 1 - tail])
-    return float(lo), float(hi)
