@@ -17,6 +17,9 @@ EXPECTED_TABLES = {
     "price_snapshots",
     "reviews",
     "rt_snapshots",
+    "rss_items",
+    "rss_item_events",
+    "rss_feed_state",
     "classifications",
     "predictions",
     "live_passes",
@@ -46,6 +49,55 @@ def test_init_db_is_safe_to_run_twice(tmp_path):
     init_db(path)
     with closing(get_connection(path)) as c:
         assert table_names(c) == EXPECTED_TABLES
+
+
+def test_init_db_migrates_original_date_and_preserves_wide_release_date(tmp_path):
+    path = tmp_path / "rt.db"
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        conn.execute(
+            "INSERT INTO films (title, release_date, wide_release_date, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("Test Film", None, "2020-05-02", "2026-11-24T15:00:00Z"),
+        )
+        conn.execute("ALTER TABLE films RENAME COLUMN release_date TO original_release_date")
+        conn.execute(
+            "UPDATE films SET original_release_date = ? WHERE title = ?",
+            ("2020-05-01", "Test Film"),
+        )
+        conn.commit()
+
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(films)")}
+        film = conn.execute("SELECT release_date, wide_release_date FROM films").fetchone()
+        assert "release_date" in columns
+        assert "original_release_date" not in columns
+        assert "wide_release_date" in columns
+        assert film["release_date"] == "2020-05-01"
+        assert film["wide_release_date"] == "2020-05-02"
+
+
+def test_init_db_preserves_both_release_date_columns_when_both_exist(tmp_path):
+    path = tmp_path / "rt.db"
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        conn.execute("ALTER TABLE films ADD COLUMN original_release_date TEXT")
+        conn.execute(
+            "INSERT INTO films (title, release_date, original_release_date, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("Test Film", "2020-05-02", "2020-05-01", "2026-11-24T15:00:00Z"),
+        )
+        conn.commit()
+
+    init_db(path)
+    with closing(get_connection(path)) as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(films)")}
+        film = conn.execute(
+            "SELECT release_date, original_release_date, wide_release_date FROM films"
+        ).fetchone()
+        assert {"release_date", "original_release_date", "wide_release_date"} <= columns
+        assert tuple(film) == ("2020-05-02", "2020-05-01", None)
 
 
 def test_bad_timestamp_format_is_rejected(conn):

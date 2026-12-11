@@ -38,6 +38,7 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 ## Design rules
 
 - **No look-ahead:** every feature and model function takes an `as_of` time and only uses data from before it.
+- **People track records:** director and writer features average settled Kalshi scores per prior film and report the eligible film count. They exclude the predicted film and any later release; a settlement is used only when it was available by `as_of`.
 - **Same code for backtest and live:** the backtest replays history through the exact functions the live system runs.
 - **Raw first:** every fetched response is saved before parsing, so data can be re-processed without fetching again.
 - **Log everything:** every prediction is stored with its model version, time, probability and market price.
@@ -50,9 +51,12 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 |---|---|
 | Kalshi API (public market data) | Markets, thresholds, settlement times, price history, order books |
 | Wikidata (SPARQL, CC0) | Film metadata and links between people and films |
-| Kaggle Rotten Tomatoes dataset | Historical critic reviews with labels (up to about 2020) |
+| Kaggle Rotten Tomatoes dataset | Historical critic reviews with labels (up to about 2020). Dataset: [`stefanoleone992/rotten-tomatoes-movies-and-critic-reviews-dataset`](https://www.kaggle.com/datasets/stefanoleone992/rotten-tomatoes-movies-and-critic-reviews-dataset). License shown by Kaggle: **CC0: Public Domain**. |
 | Rotten Tomatoes pages | Recent reviews and live scores |
 | Critic outlet RSS feeds | Full review text, often before Rotten Tomatoes adds it |
+
+Kaggle's `production_company` field is not a distributor and is not used to populate `films.distributor`.
+Kaggle's `original_release_date` fills `films.release_date` only when that field is empty; it does not change `films.wide_release_date`. Existing Wikidata release dates are preserved.
 
 Data files are not committed to this repo. The collectors rebuild them.
 
@@ -87,12 +91,36 @@ Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tes
 
 ## Kalshi Backfill
 
-After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch each event's
-clean Kalshi subtitle and save it with its event ticker in `kalshi_events`.
+After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch event titles
+and save the clean title with its event ticker in `kalshi_events`. A subtitle is
+used only when it also appears in the event title; otherwise the collector
+removes the Rotten Tomatoes score suffix from the event title. Repeated clean
+titles are flagged as `duplicate_title` on every matching event, including
+when only one event is selected for extraction.
 Kalshi does not include release dates in event metadata, so `release_date` is
 inferred as the Friday three days before the scheduled Monday settlement; the
 method is recorded in the table, and unusual titles or settlement dates are
 listed for review. Use `--event KXRT-RES` to process one event.
+
+After importing film metadata, run `uv run rt-match-kalshi-films` to link each
+KXRT event's markets to a `films` row. Matching normalizes punctuation,
+diacritics, ampersands, parenthesized title years, and equivalent sequel
+numbering, then requires an exact normalized title and a release year within
+one year. It reports the matched count and lists unresolved titles; ambiguous
+or differently numbered sequels are left unlinked for manual review.
+
+## Director and genre baselines
+
+After matching KXRT films to Wikidata, run `uv run rt-director-genre-baseline`
+to score director-average and genre-average priors on dev markets at 7 days,
+3 days, and 24 hours before settlement. Each average uses only earlier films
+whose Kalshi settlement was posted by that market's `as_of`. The average sets
+the prior's Fresh probability; its strength and review-count assumptions match
+the prior-only forecast from task #29. The report compares Brier score and log
+loss with both Kalshi's price and that prior-only forecast on the same priced
+markets, with paired film-level confidence intervals for Brier-score
+differences. Films without a linked record or eligible point-in-time history
+are reported as skipped, not assigned a fallback average.
 
 ## Wikidata film metadata
 
