@@ -122,6 +122,34 @@ markets, with paired film-level confidence intervals for Brier-score
 differences. Films without a linked record or eligible point-in-time history
 are reported as skipped, not assigned a fallback average.
 
+## LightGBM prior model
+
+Run the chronological Kaggle evaluation after importing the dataset:
+
+```bash
+uv run rt-prior-model --folds 4 --min-train 1000
+```
+
+The model predicts the Fresh fraction `p` and review count `N` at settlement.
+Targets use Kaggle reviews published before a settlement proxy derived from the
+stored original release date; reviews published on the proxy settlement day are
+excluded because Kaggle provides dates but not publication times. Kaggle does
+not include wide-release dates, so this is a historical proxy rather than an
+exact replay of Kalshi settlement timing.
+
+The walk-forward folds are created in `splits.py` over Kaggle films, leaving the
+KXRT test/live splits unchanged. Training features include release timing,
+runtime, rating, distributor, genre indicators, and point-in-time prior-film
+Fresh-rate/count histories by genre, director, and writer. The person histories
+use linked `film_people` credits and therefore have limited coverage. The
+global, genre, and director historical priors are scored beside LightGBM on the
+same eligible validation films. Since Kaggle films have no Kalshi prices, these
+scores are not directly comparable to #35's market Brier/log-loss results.
+
+The report prints weighted p errors, N errors, and fold-averaged LightGBM gain
+importance. Gain ranks features used by the fitted trees; it is not causal
+evidence.
+
 ## Wikidata film metadata
 
 Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:

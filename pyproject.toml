@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 dependencies = [
     "feedparser>=6.0.11",
     "httpx>=0.28.1",
+    "lightgbm>=4.6.0",
     "matplotlib>=3.11.2",
     "numpy>=2.4.6",
     "pandas>=3.1.1",
@@ -27,6 +28,7 @@ rt-match-kalshi-films = "rt_forecast.collectors.kalshi_film_match:main"
 rt-backfill-wikidata = "rt_forecast.collectors.wikidata:main"
 rt-splits = "rt_forecast.splits:main"
 rt-market-baseline = "rt_forecast.models.market_baseline:main"
+rt-prior-model = "rt_forecast.models.prior_model:main"
 rt-compare-forecast = "rt_forecast.compare_forecast:main"
 rt-sim-trade = "rt_forecast.trading.cli:main"
 
