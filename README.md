@@ -165,6 +165,20 @@ uv run rt-gate --run-id bt-dev-...                  # raw run, or an --calibrato
 uv run rt-backtest --gate gate-v1-XXXX              # blocked decisions are logged as 'gated'
 ```
 
+## Final test-set evaluation (run once)
+
+The test films are scored once, with a setup frozen on dev. Both choices must be
+stated, and the command is a dry run (checks only, no scoring) unless you add
+`--final`. It refuses if any other run has already logged a prediction on a
+test film, and writes a manifest (versions, git commit, time) before scoring.
+With a gate, the same setup without the gate is replayed in the same run, for
+comparison.
+
+```bash
+uv run rt-test-eval --no-calibrator --gate gate-v1-XXXX           # dry run
+uv run rt-test-eval --no-calibrator --gate gate-v1-XXXX --final   # the one real run
+```
+
 ## Live predictions
 
 One pass decides every open film's markets at the backtest's own decision
