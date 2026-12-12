@@ -5,6 +5,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
+from test_backtest import add_film
 from test_calibration import make_db, raw_run
 
 from rt_forecast import final_eval
@@ -137,6 +138,48 @@ def test_the_same_run_can_resume_without_new_trades(conn, tmp_path):
     assert again.outcomes.get("trade", 0) == 0
     (path,) = tmp_path.glob("test_*_manifest.json")
     assert json.loads(path.read_text(encoding="utf-8"))["started_at"] == NOW  # kept, not rewritten
+
+
+def test_a_resume_is_refused_if_a_test_film_was_added(conn, tmp_path):
+    setup = frozen(conn, gated=False)
+    run_final(conn, setup, tmp_path, now=NOW)  # the first report has been seen
+    with conn:
+        add_film(conn, "KXRT-X2", "2026-10-19T14:00:00Z", 90.0)  # e.g. a later backfill
+    assert "KXRT-X2" in events_in(conn, "test")
+    before = all_rows(conn)
+    with pytest.raises(AlreadyScored, match="test_set"):
+        run_final(conn, setup, tmp_path, now="2026-12-12T01:00:00Z")
+    assert all_rows(conn) == before  # the new film was never scored
+    assert not [r for r in predictions_on_test(conn) if r[1].startswith("KXRT-X2")]
+
+
+def test_a_resume_is_refused_if_a_decision_point_moved(conn, tmp_path):
+    setup = frozen(conn, gated=False)
+    run_final(conn, setup, tmp_path, now=NOW)
+    with conn:  # a corrected close time moves that market's decision points
+        conn.execute(
+            "UPDATE markets SET close_at = '2026-10-17T00:00:00Z' WHERE ticker = 'KXRT-X1-50'"
+        )
+    with pytest.raises(AlreadyScored, match="test_set"):
+        run_final(conn, setup, tmp_path, now="2026-12-12T01:00:00Z")
+
+
+def test_a_resume_without_its_manifest_is_refused(conn, tmp_path):
+    setup = frozen(conn, gated=False)
+    run_final(conn, setup, tmp_path / "first", now=NOW)
+    with pytest.raises(AlreadyScored, match="missing"):
+        run_final(conn, setup, tmp_path / "elsewhere", now="2026-12-12T01:00:00Z")
+
+
+def test_the_manifest_freezes_the_exact_test_set(conn, tmp_path):
+    setup = frozen(conn, gated=False)
+    p = plan(conn, setup)
+    run_final(conn, setup, tmp_path, now=NOW)
+    (path,) = tmp_path.glob("test_*_manifest.json")
+    ts = json.loads(path.read_text(encoding="utf-8"))["test_set"]
+    assert ts["events"] == ["KXRT-X1"] and len(ts["decision_points"]) == p.points
+    assert ts == final_eval.frozen_test_set(p.events, p.decisions)
+    assert len(ts["sha256"]) == 64
 
 
 # --- Only dev evidence for this exact model ------------------------------------------------

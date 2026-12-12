@@ -17,8 +17,11 @@ changed after seeing the result. This module makes that hard to get wrong:
 3. --final runs once. It refuses if any other run has logged a prediction on a
    test-film market. The same run can be resumed after a crash (the replay is
    idempotent: a repeat records 'duplicate', never a second trade).
-4. Before anything is scored, a manifest records the setup, the git commit
-   and the time, next to the report.
+4. Before anything is scored, a manifest records the setup, the exact test
+   set (films, markets, decision points, with a SHA-256 fingerprint), the git
+   commit and the time, next to the report. A resume must match the setup and
+   the test set exactly, so data added after the first report was seen can
+   never be scored. Predictions from this run without a manifest are refused.
 
 Rule 2: the replay is rt-backtest's own timeline() + replay(), so every test
 decision goes through forecast_and_trade(), the same step as dev and live.
@@ -31,6 +34,7 @@ can show what the gate did on test without a second look at the test set.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 from contextlib import closing
@@ -40,6 +44,7 @@ from pathlib import Path
 
 from rt_forecast.backtest import (
     HORIZONS_HOURS,
+    Point,
     Report,
     build_report,
     format_report,
@@ -134,24 +139,58 @@ def other_runs_on_test(conn, events: list[str], allowed: list[str]) -> list[str]
     return [r[0] for r in rows if r[0] not in allowed]
 
 
+def own_predictions(conn, events: list[str], run_ids: list[str]) -> bool:
+    """Whether these run ids already logged a prediction on a test-film market."""
+    if not events or not run_ids:
+        return False
+    ev, ids = ",".join("?" * len(events)), ",".join("?" * len(run_ids))
+    row = conn.execute(
+        f"""
+        SELECT 1 FROM predictions p JOIN markets m ON m.ticker = p.ticker
+        WHERE m.event_ticker IN ({ev}) AND p.run_id IN ({ids}) LIMIT 1
+        """,
+        [*events, *run_ids],
+    ).fetchone()
+    return row is not None
+
+
 @dataclass(frozen=True)
 class Plan:
-    films: int
-    markets: int
-    points: int
+    events: list[str]
+    decisions: list[Point]  # the exact (as_of, ticker) points --final scores
     run_ids: list[str]
     touched_by: list[str]
+
+    @property
+    def films(self) -> int:
+        return len(self.events)
+
+    @property
+    def markets(self) -> int:
+        return len({pt.ticker for pt in self.decisions})
+
+    @property
+    def points(self) -> int:
+        return len(self.decisions)
+
+
+def frozen_test_set(events: list[str], decisions: list[Point]) -> dict:
+    """The frozen test set, in full, plus a SHA-256 fingerprint of it."""
+    record = {
+        "events": sorted(events),
+        "decision_points": [[pt.as_of, pt.ticker] for pt in sorted(decisions)],
+    }
+    blob = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {"sha256": hashlib.sha256(blob).hexdigest(), **record}
 
 
 def plan(conn, setup: Setup) -> Plan:
     """What --final would do. Reads market terms and the prediction log only."""
     check_setup(setup)
     events = events_in(conn, SPLIT)
-    points = timeline(conn, events, setup.hours)
     return Plan(
-        films=len(events),
-        markets=len({pt.ticker for pt in points}),
-        points=len(points),
+        events=events,
+        decisions=timeline(conn, events, setup.hours),
         run_ids=setup.run_ids(),
         touched_by=other_runs_on_test(conn, events, setup.run_ids()),
     )
@@ -184,17 +223,42 @@ def manifest(setup: Setup, p: Plan, started_at: str) -> dict:
         "films": p.films,
         "markets": p.markets,
         "decision_points": p.points,
+        "test_set": frozen_test_set(p.events, p.decisions),
         "git": git_state(),
         "started_at": started_at,
     }
 
 
+# What a resume must match exactly. The commit and start time may differ (a crash fix).
+FROZEN_KEYS = (
+    "split",
+    "run_ids",
+    "model_version",
+    "calibrator_version",
+    "gate_version",
+    "trader_config",
+    "hours",
+    "test_set",
+)
+
+
 def write_manifest(path: Path, data: dict) -> None:
-    """Written once, before scoring (rule 3: never overwritten). A resume keeps the first."""
+    """Written once, before scoring (rule 3: never overwritten). A resume keeps the first.
+
+    A resume is refused unless the setup and the test set are exactly the ones
+    first recorded: otherwise a film or market added after the first report was
+    seen would be scored, which is a second look at the test set.
+    """
     if path.exists():
         old = json.loads(path.read_text(encoding="utf-8"))
-        if old["run_ids"] != data["run_ids"]:
-            raise AlreadyScored(f"{path} records a different run: {old['run_ids']}")
+        if old.get("run_ids") != data["run_ids"]:
+            raise AlreadyScored(f"{path} records a different run: {old.get('run_ids')}")
+        changed = [k for k in FROZEN_KEYS if old.get(k) != data[k]]
+        if changed:
+            raise AlreadyScored(
+                f"{path} was frozen with a different {', '.join(changed)}: "
+                "rule 4 allows no change after the first run, so this resume is refused"
+            )
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -209,11 +273,16 @@ def run_final(conn, setup: Setup, report_dir: Path, now: str | None = None) -> l
             + ", ".join(p.touched_by)
             + ": rule 4 allows one test run, so this one is refused"
         )
+    path = report_dir / f"test_{p.run_ids[0]}_manifest.json"
+    if not path.exists() and own_predictions(conn, p.events, p.run_ids):
+        raise AlreadyScored(
+            f"this run already has test predictions but {path} is missing: "
+            "the frozen test set cannot be checked, so the resume is refused"
+        )
     started = now or to_utc_iso(datetime.now(UTC))
-    write_manifest(report_dir / f"test_{p.run_ids[0]}_manifest.json", manifest(setup, p, started))
+    write_manifest(path, manifest(setup, p, started))
 
-    events = events_in(conn, SPLIT)
-    points = timeline(conn, events, setup.hours)
+    events, points = p.events, p.decisions  # exactly what the manifest froze
     cal = setup.calibrator
     calibrator_for = (lambda _ticker, _as_of: cal) if cal else None  # frozen: no refit on test
     reports = []
