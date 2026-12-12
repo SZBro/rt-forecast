@@ -6,6 +6,7 @@
     uv run rt-backtest --calibrator cal-iso-v1-XXXX           # through a frozen calibrator
     uv run rt-backtest --calibrator cal-iso-v1-XXXX --calibrator-cv
                                                 # calibrated only on films settled by then (#37)
+    uv run rt-backtest --gate gate-v1-XXXX      # trade only where dev proved an edge
 
 Two halves, kept apart on purpose:
 
@@ -39,6 +40,10 @@ fit, and those decisions use the raw probability, as a live system without a
 calibrator yet would. (Leave-one-film-out would train on films settling after
 the decision: fine as a diagnostic in rt-calibrate, wrong for a replay.)
 
+Gate: with --gate, a frozen "no proven edge, no trade" gate (rt-gate) blocks
+decisions in horizon buckets where the model never beat the market on dev.
+Blocked decisions are still logged (outcome 'gated', with the gate's reason).
+
 The as_of points are the market baseline's (same horizons, never after
 close_at), so the Brier scores here line up with rt-market-baseline and
 rt-compare-forecast. Dev only: the test split is touched once, at the end.
@@ -71,6 +76,7 @@ from rt_forecast.forecasters import Forecaster, PriorOnly, forecast_and_trade
 from rt_forecast.models.base_rate_prior import DEFAULT_N_FINAL, DEFAULT_N_FINAL_SD
 from rt_forecast.models.market_baseline import HORIZONS_HOURS, price_at
 from rt_forecast.splits import events_in
+from rt_forecast.trading.gate import Gate, default_gate_dir, load_gate
 from rt_forecast.trading.rules import TraderConfig
 from rt_forecast.trading.sim import OUTCOMES, SimTrader, _parse
 
@@ -128,12 +134,15 @@ def replay(
     forecaster: Forecaster,
     points: list[Point],
     calibrator_for: CalibratorFor | None = None,
+    gate: Gate | None = None,
 ) -> Counter[str]:
     """Run every point through the live step. Returns how often each outcome happened."""
     outcomes: Counter[str] = Counter()
     for pt in points:
         cal = calibrator_for(pt.ticker, pt.as_of) if calibrator_for else None
-        outcomes[forecast_and_trade(trader, forecaster, pt.ticker, pt.as_of, cal).outcome] += 1
+        warmup = calibrator_for is not None and cal is None  # forward CV: no fold yet
+        result = forecast_and_trade(trader, forecaster, pt.ticker, pt.as_of, cal, gate, warmup)
+        outcomes[result.outcome] += 1
     return outcomes
 
 
@@ -163,15 +172,24 @@ def forward_calibrators(
 
 
 def make_run_id(
-    split: str, forecaster: Forecaster, cfg: TraderConfig, hours, calibration: str | None = None
+    split: str,
+    forecaster: Forecaster,
+    cfg: TraderConfig,
+    hours,
+    calibration: str | None = None,
+    gate: str | None = None,
+    prefix: str = "bt",
 ) -> str:
     """Same model + same settings -> same run_id, so a rerun adds nothing."""
     key = (split, forecaster.version, cfg, tuple(hours))
     if calibration:  # left out when None, so uncalibrated run_ids stay as they were
         key = (*key, calibration)
+    if gate:  # likewise: ungated run_ids are unchanged
+        key = (*key, "gate", gate)
     fingerprint = hashlib.sha256(repr(key).encode()).hexdigest()[:8]
     name = forecaster.version + (f"+{calibration}" if calibration else "")
-    return f"bt-{split}-{name}-{fingerprint}"
+    name += f"+{gate}" if gate else ""
+    return f"{prefix}-{split}-{name}-{fingerprint}"
 
 
 # --- 2. Report -----------------------------------------------------------------
@@ -216,6 +234,7 @@ class Report:
     outcomes: dict[str, int]
     scored: list[Scored]
     films: list[FilmRow]
+    gate: str = "none"  # the gate version, or 'none'
 
     @property
     def trades(self) -> int:
@@ -335,9 +354,18 @@ def build_report(
             f"{cals[0].split('-fwd')[0]}, {len(cals)} forward-in-time folds, "
             f"{n_raw} early predictions uncalibrated"
         )
+    gates = [
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT gate_version FROM predictions "
+            "WHERE run_id = ? AND gate_version IS NOT NULL ORDER BY 1",
+            (run_id,),
+        )
+    ]
     scored = scored_predictions(conn, run_id)
     films = film_rows(conn, run_id, scored)
-    return Report(run_id, version, calibration, n_films, dict(outcomes), scored, films)
+    gate = ", ".join(gates) or "none"
+    return Report(run_id, version, calibration, n_films, dict(outcomes), scored, films, gate)
 
 
 def _brier_line(label: str, rows: list[Scored]) -> str:
@@ -357,6 +385,7 @@ def format_report(r: Report, bankroll: float) -> str:
         f"Backtest {r.run_id}",
         f"Model {r.model_version} on {r.n_films} dev films",
         f"Calibration: {r.calibration}",
+        f"Gate: {r.gate}",
         "Decisions: " + ", ".join(f"{k} {r.outcomes.get(k, 0)}" for k in OUTCOMES),
         "",
         "Brier (lower is better; diff = ours - market, 90% film-level bootstrap CI):",
@@ -451,6 +480,8 @@ def main(argv: list[str] | None = None) -> None:
         help="with --calibrator-cv: settled films needed before calibrating (else raw)",
     )
     parser.add_argument("--model-dir", type=Path, default=default_calibrator_dir())
+    parser.add_argument("--gate", help="frozen no-proven-edge gate version (rt-gate)")
+    parser.add_argument("--gate-dir", type=Path, default=default_gate_dir())
     args = parser.parse_args(argv)
     if args.calibrator_cv and not args.calibrator:
         parser.error("--calibrator-cv needs --calibrator")
@@ -463,8 +494,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     forecaster = PriorOnly(n_final=args.n_final, n_final_sd=args.n_final_sd)
     cal = load_calibrator(args.calibrator, args.model_dir) if args.calibrator else None
+    gate = load_gate(args.gate, args.gate_dir) if args.gate else None
     tag = cal and (cal.version + (f"-fwd{args.cv_min_films}" if args.calibrator_cv else ""))
-    run_id = args.run_id or make_run_id(args.split, forecaster, cfg, args.hours, tag)
+    run_id = args.run_id or make_run_id(
+        args.split, forecaster, cfg, args.hours, tag, gate and gate.version
+    )
 
     load_settings()
     # init_db() adds any column newer code expects (e.g. calibrator_version) to an old database.
@@ -477,7 +511,7 @@ def main(argv: list[str] | None = None) -> None:
             calibrator_for = lambda _ticker, _as_of: cal  # noqa: E731
         trader = SimTrader(conn, cfg, run_id, forecaster.version, run_mode="backtest")
         points = timeline(conn, events, tuple(args.hours))
-        outcomes = replay(conn, trader, forecaster, points, calibrator_for)
+        outcomes = replay(conn, trader, forecaster, points, calibrator_for, gate)
         report = build_report(conn, run_id, len(events), outcomes)
 
     text = format_report(report, args.bankroll)

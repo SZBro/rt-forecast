@@ -309,6 +309,9 @@ CREATE TABLE IF NOT EXISTS classifications (
 -- created_at is when the row was written; for backtests it is long after as_of.
 -- prob_calibrated / calibrator_version: set when a frozen calibrator (#37) was
 -- applied to prob_raw; the trader then decides on prob_calibrated.
+-- gate_version / gate_reason: set when a frozen "no proven edge, no trade" gate
+-- was consulted (trading/gate.py). gate_reason NULL = the gate let it trade;
+-- otherwise why it was blocked (the prediction is still logged, no trade).
 CREATE TABLE IF NOT EXISTS predictions (
     id                INTEGER PRIMARY KEY,
     run_id            TEXT NOT NULL,
@@ -320,6 +323,8 @@ CREATE TABLE IF NOT EXISTS predictions (
     prob_raw          REAL NOT NULL CHECK (prob_raw BETWEEN 0 AND 1),
     prob_calibrated   REAL CHECK (prob_calibrated BETWEEN 0 AND 1),
     calibrator_version TEXT,
+    gate_version      TEXT,
+    gate_reason       TEXT,
     market_yes_bid    REAL CHECK (market_yes_bid BETWEEN 0 AND 1),
     market_yes_ask    REAL CHECK (market_yes_ask BETWEEN 0 AND 1),
     price_snapshot_id INTEGER REFERENCES price_snapshots (id),
@@ -364,3 +369,25 @@ CREATE TABLE IF NOT EXISTS trades (
 
 CREATE INDEX IF NOT EXISTS idx_trades_ticker_placed
     ON trades (ticker, placed_at);
+
+
+-- One row per live prediction pass (rt-predict-once, #41), insert only.
+-- Records which frozen versions ran (rule 6) even when a pass logs no
+-- prediction (nothing due), and what it decided. outcomes is JSON, e.g.
+-- {"gated": 12, "stale": 2}. missed = due points skipped as too late.
+CREATE TABLE IF NOT EXISTS live_passes (
+    id                 INTEGER PRIMARY KEY,
+    run_id             TEXT NOT NULL,
+    as_of              TEXT NOT NULL
+                       CHECK (as_of GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    model_version      TEXT NOT NULL,
+    calibrator_version TEXT,
+    gate_version       TEXT,
+    markets            INTEGER NOT NULL,
+    due                INTEGER NOT NULL,
+    missed             INTEGER NOT NULL,
+    trades             INTEGER NOT NULL,
+    outcomes           TEXT NOT NULL,
+    finished_at        TEXT NOT NULL
+                       CHECK (finished_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
+) STRICT;

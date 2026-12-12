@@ -29,6 +29,7 @@ from rt_forecast.models.base_rate_prior import (
     base_rate_prior,
 )
 from rt_forecast.models.updater import DEFAULT_SIMS, ROUNDING_RULES, ReviewCounts, prob_above
+from rt_forecast.trading.gate import Gate, check_compatible
 from rt_forecast.trading.sim import SimTrader, StepResult
 
 if TYPE_CHECKING:
@@ -107,12 +108,25 @@ def forecast_and_trade(
     ticker: str,
     as_of: str,
     calibrator: Calibrator | None = None,
+    gate: Gate | None = None,
+    warmup: bool = False,
+    decided_at: str | None = None,
 ) -> StepResult:
     """Forecast one market at as_of, log it, and maybe record a simulated trade.
+
+    `decided_at` is when the decision actually runs (live: the pass time, which
+    can be later than the scheduled as_of); see SimTrader.step. The backtest
+    leaves it out, so it equals as_of.
 
     With a calibrator (#37), the raw probability goes through it and the trade
     is decided on the calibrated one; both are logged with the calibrator's
     version. The calibrator must have been fit on this forecaster's output.
+
+    With a gate (trading/gate.py), a market whose horizon bucket has no proven
+    edge on dev is logged with the gate's reason and never traded. The gate
+    must have been measured on this forecaster and calibrator. `warmup` is for
+    the backtest's forward-in-time replay only: no fold exists yet, so this
+    decision is raw (see gate.check_compatible).
     """
     if trader.model_version != forecaster.version:
         # Rule 5: the logged model_version must be the model that made the number.
@@ -120,12 +134,26 @@ def forecast_and_trade(
             f"trader logs model_version {trader.model_version!r} "
             f"but the forecaster is {forecaster.version!r}"
         )
-    p = forecaster.prob(trader.conn, ticker, as_of)
-    if calibrator is None:
-        return trader.step(ticker, as_of, p)
-    if calibrator.model_version != forecaster.version:
+    if calibrator is not None and calibrator.model_version != forecaster.version:
         raise ValueError(
             f"calibrator {calibrator.version} was fit on {calibrator.model_version!r}, "
             f"not {forecaster.version!r}"
         )
-    return trader.step(ticker, as_of, p, calibrator.apply(p), calibrator.version)
+    gate_version = gate_reason = None
+    if gate is not None:
+        cal_version = calibrator.version if calibrator else None
+        check_compatible(gate, forecaster.version, cal_version, warmup)
+        gate_version, gate_reason = gate.version, gate.check(trader.conn, ticker, as_of).reason
+
+    p = forecaster.prob(trader.conn, ticker, as_of)
+    p_cal = calibrator.apply(p) if calibrator is not None else None
+    return trader.step(
+        ticker,
+        as_of,
+        p,
+        p_cal,
+        calibrator.version if calibrator is not None else None,
+        gate_version,
+        gate_reason,
+        decided_at=decided_at,
+    )
