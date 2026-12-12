@@ -3,6 +3,9 @@
     uv run rt-backtest                          # dev films, prior-only forecast
     uv run rt-backtest --assume-depth 10        # a thinner assumed order book
     uv run rt-backtest --n-final 300            # the forecast with another review count
+    uv run rt-backtest --calibrator cal-iso-v1-XXXX           # through a frozen calibrator
+    uv run rt-backtest --calibrator cal-iso-v1-XXXX --calibrator-cv
+                                                # calibrated only on films settled by then (#37)
 
 Two halves, kept apart on purpose:
 
@@ -25,6 +28,17 @@ running the same command again finds every prediction already logged and
 every trade already recorded ('duplicate'), and adds nothing (rule 3). A
 different model or setting gets a new run_id, so old runs are never touched.
 
+Calibration (#37): with --calibrator, every raw probability goes through a
+frozen calibrator (rt-calibrate) and the trader acts on the calibrated one.
+That calibrator was fit on these same dev films, so its run is in-sample and
+flatters itself. --calibrator-cv refits the same recipe, at each as_of, on only
+the dev films whose markets had all settled before it (an expanding window in
+time), so P&L and Brier are out of sample and no decision learns from a later
+film (rule 1). Until --cv-min-films films have settled there is too little to
+fit, and those decisions use the raw probability, as a live system without a
+calibrator yet would. (Leave-one-film-out would train on films settling after
+the decision: fine as a diagnostic in rt-calibrate, wrong for a replay.)
+
 The as_of points are the market baseline's (same horizons, never after
 close_at), so the Brier scores here line up with rt-market-baseline and
 rt-compare-forecast. Dev only: the test split is touched once, at the end.
@@ -37,12 +51,21 @@ import csv
 import hashlib
 import sqlite3
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from rt_forecast.db.db import get_connection, load_settings, to_utc_iso
+from rt_forecast.calibration import (
+    Calibrator,
+    default_calibrator_dir,
+    film_settled_at,
+    load_calibrator,
+    load_fit_points,
+    refit_on,
+)
+from rt_forecast.db.db import get_connection, init_db, load_settings, to_utc_iso
 from rt_forecast.evaluation import bootstrap_diff_ci, brier_score
 from rt_forecast.forecasters import Forecaster, PriorOnly, forecast_and_trade
 from rt_forecast.models.base_rate_prior import DEFAULT_N_FINAL, DEFAULT_N_FINAL_SD
@@ -95,22 +118,60 @@ def timeline(conn: sqlite3.Connection, events: list[str], hours: tuple[int, ...]
     return sorted(points)
 
 
+# (ticker, as_of) -> the calibrator to apply then, or None for the raw probability
+CalibratorFor = Callable[[str, str], Calibrator | None]
+
+
 def replay(
-    conn: sqlite3.Connection, trader: SimTrader, forecaster: Forecaster, points: list[Point]
+    conn: sqlite3.Connection,
+    trader: SimTrader,
+    forecaster: Forecaster,
+    points: list[Point],
+    calibrator_for: CalibratorFor | None = None,
 ) -> Counter[str]:
     """Run every point through the live step. Returns how often each outcome happened."""
     outcomes: Counter[str] = Counter()
     for pt in points:
-        outcomes[forecast_and_trade(trader, forecaster, pt.ticker, pt.as_of).outcome] += 1
+        cal = calibrator_for(pt.ticker, pt.as_of) if calibrator_for else None
+        outcomes[forecast_and_trade(trader, forecaster, pt.ticker, pt.as_of, cal).outcome] += 1
     return outcomes
 
 
-def make_run_id(split: str, forecaster: Forecaster, cfg: TraderConfig, hours) -> str:
+def forward_calibrators(
+    conn: sqlite3.Connection, cal: Calibrator, min_films: int = 5
+) -> CalibratorFor:
+    """At each as_of, `cal`'s recipe refit on only the dev films settled before it.
+
+    "Settled" is the real time the film's last market settled (film_settled_at),
+    strictly before as_of, so the film being predicted is never in its own fit
+    (it settles after its own decisions). Fewer than `min_films` known films:
+    None, i.e. trade on the raw probability.
+    """
+    _, points = load_fit_points(conn, cal.fit_run_id)
+    settled = film_settled_at(conn, cal.fit_films)
+    folds: dict[frozenset[str], Calibrator] = {}  # one refit per set of known films
+
+    def pick(_ticker: str, as_of: str) -> Calibrator | None:
+        known = frozenset(e for e, at in settled.items() if at < as_of)
+        if len(known) < min_films:
+            return None
+        if known not in folds:
+            folds[known] = refit_on(cal, points, known)
+        return folds[known]
+
+    return pick
+
+
+def make_run_id(
+    split: str, forecaster: Forecaster, cfg: TraderConfig, hours, calibration: str | None = None
+) -> str:
     """Same model + same settings -> same run_id, so a rerun adds nothing."""
-    fingerprint = hashlib.sha256(
-        repr((split, forecaster.version, cfg, tuple(hours))).encode()
-    ).hexdigest()[:8]
-    return f"bt-{split}-{forecaster.version}-{fingerprint}"
+    key = (split, forecaster.version, cfg, tuple(hours))
+    if calibration:  # left out when None, so uncalibrated run_ids stay as they were
+        key = (*key, calibration)
+    fingerprint = hashlib.sha256(repr(key).encode()).hexdigest()[:8]
+    name = forecaster.version + (f"+{calibration}" if calibration else "")
+    return f"bt-{split}-{name}-{fingerprint}"
 
 
 # --- 2. Report -----------------------------------------------------------------
@@ -150,6 +211,7 @@ class FilmRow:
 class Report:
     run_id: str
     model_version: str
+    calibration: str  # 'none', one version, or how many LOFO folds
     n_films: int
     outcomes: dict[str, int]
     scored: list[Scored]
@@ -179,10 +241,14 @@ class Report:
 
 
 def scored_predictions(conn: sqlite3.Connection, run_id: str) -> list[Scored]:
-    """This run's predictions on settled markets that had a market price at as_of."""
+    """This run's predictions on settled markets that had a market price at as_of.
+
+    `ours` is the number the trader acted on: calibrated if there is one, else raw.
+    """
     rows = conn.execute(
         """
-        SELECT m.event_ticker, p.ticker, p.as_of, p.prob_raw, m.result, m.settles_at
+        SELECT m.event_ticker, p.ticker, p.as_of, COALESCE(p.prob_calibrated, p.prob_raw),
+               m.result, m.settles_at
         FROM predictions p JOIN markets m ON m.ticker = p.ticker
         WHERE p.run_id = ? AND m.result IS NOT NULL
         ORDER BY p.as_of, p.ticker
@@ -248,8 +314,30 @@ def build_report(
     (version,) = conn.execute(
         "SELECT model_version FROM predictions WHERE run_id = ? LIMIT 1", (run_id,)
     ).fetchone() or ("?",)
+    cals = [
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT calibrator_version FROM predictions "
+            "WHERE run_id = ? AND calibrator_version IS NOT NULL ORDER BY 1",
+            (run_id,),
+        )
+    ]
+    if not cals:
+        calibration = "none"
+    elif len(cals) == 1:
+        calibration = cals[0]
+    else:
+        (n_raw,) = conn.execute(
+            "SELECT COUNT(*) FROM predictions WHERE run_id = ? AND calibrator_version IS NULL",
+            (run_id,),
+        ).fetchone()
+        calibration = (
+            f"{cals[0].split('-fwd')[0]}, {len(cals)} forward-in-time folds, "
+            f"{n_raw} early predictions uncalibrated"
+        )
     scored = scored_predictions(conn, run_id)
-    return Report(run_id, version, n_films, dict(outcomes), scored, film_rows(conn, run_id, scored))
+    films = film_rows(conn, run_id, scored)
+    return Report(run_id, version, calibration, n_films, dict(outcomes), scored, films)
 
 
 def _brier_line(label: str, rows: list[Scored]) -> str:
@@ -268,6 +356,7 @@ def format_report(r: Report, bankroll: float) -> str:
     lines = [
         f"Backtest {r.run_id}",
         f"Model {r.model_version} on {r.n_films} dev films",
+        f"Calibration: {r.calibration}",
         "Decisions: " + ", ".join(f"{k} {r.outcomes.get(k, 0)}" for k in OUTCOMES),
         "",
         "Brier (lower is better; diff = ours - market, 90% film-level bootstrap CI):",
@@ -349,7 +438,22 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--margin", type=float, default=0.03)
     parser.add_argument("--run-id", help="default: built from the model and settings")
     parser.add_argument("--report-dir", type=Path, default=Path("data/reports"))
+    parser.add_argument("--calibrator", help="frozen calibrator version (rt-calibrate)")
+    parser.add_argument(
+        "--calibrator-cv",
+        action="store_true",
+        help="at each decision, refit the calibrator on only films settled by then",
+    )
+    parser.add_argument(
+        "--cv-min-films",
+        type=int,
+        default=5,
+        help="with --calibrator-cv: settled films needed before calibrating (else raw)",
+    )
+    parser.add_argument("--model-dir", type=Path, default=default_calibrator_dir())
     args = parser.parse_args(argv)
+    if args.calibrator_cv and not args.calibrator:
+        parser.error("--calibrator-cv needs --calibrator")
 
     cfg = TraderConfig(
         bankroll=args.bankroll,
@@ -358,13 +462,22 @@ def main(argv: list[str] | None = None) -> None:
         assumed_depth=args.assume_depth,
     )
     forecaster = PriorOnly(n_final=args.n_final, n_final_sd=args.n_final_sd)
-    run_id = args.run_id or make_run_id(args.split, forecaster, cfg, args.hours)
+    cal = load_calibrator(args.calibrator, args.model_dir) if args.calibrator else None
+    tag = cal and (cal.version + (f"-fwd{args.cv_min_films}" if args.calibrator_cv else ""))
+    run_id = args.run_id or make_run_id(args.split, forecaster, cfg, args.hours, tag)
 
     load_settings()
-    with closing(get_connection()) as conn:
+    # init_db() adds any column newer code expects (e.g. calibrator_version) to an old database.
+    with closing(get_connection(init_db())) as conn:
         events = events_in(conn, args.split)
+        calibrator_for = None
+        if cal and args.calibrator_cv:
+            calibrator_for = forward_calibrators(conn, cal, args.cv_min_films)
+        elif cal:
+            calibrator_for = lambda _ticker, _as_of: cal  # noqa: E731
         trader = SimTrader(conn, cfg, run_id, forecaster.version, run_mode="backtest")
-        outcomes = replay(conn, trader, forecaster, timeline(conn, events, tuple(args.hours)))
+        points = timeline(conn, events, tuple(args.hours))
+        outcomes = replay(conn, trader, forecaster, points, calibrator_for)
         report = build_report(conn, run_id, len(events), outcomes)
 
     text = format_report(report, args.bankroll)

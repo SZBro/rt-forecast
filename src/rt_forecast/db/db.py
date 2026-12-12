@@ -94,6 +94,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
         "release_date",
         "TEXT CHECK (release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
     ),
+    ("predictions", "calibrator_version", "TEXT"),
 ]
 
 COLUMN_RENAMES: list[tuple[str, str, str]] = [

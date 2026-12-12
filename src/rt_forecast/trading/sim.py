@@ -126,13 +126,22 @@ class SimTrader:
                 pos.open_by_ticker[ticker] = pos.open_by_ticker.get(ticker, 0.0) + cost
         return pos
 
-    def _log_prediction(self, ticker: str, as_of: str, prob: float, quote: Quote | None) -> int:
+    def _log_prediction(
+        self,
+        ticker: str,
+        as_of: str,
+        prob: float,
+        quote: Quote | None,
+        prob_calibrated: float | None = None,
+        calibrator_version: str | None = None,
+    ) -> int:
         """Insert the prediction once; on a rerun, return the existing row's id."""
         self.conn.execute(
             """
             INSERT INTO predictions (run_id, run_mode, ticker, as_of, model_version, prob_raw,
+                                     prob_calibrated, calibrator_version,
                                      market_yes_bid, market_yes_ask, price_snapshot_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (run_id, ticker, as_of) DO NOTHING
             """,
             (
@@ -142,30 +151,56 @@ class SimTrader:
                 as_of,
                 self.model_version,
                 prob,
+                prob_calibrated,
+                calibrator_version,
                 quote.yes_bid if quote else None,
                 quote.yes_ask if quote else None,
                 quote.snapshot_id if quote else None,
                 utc_now_iso(),
             ),
         )
-        pid, old_prob = self.conn.execute(
-            "SELECT id, prob_raw FROM predictions WHERE run_id = ? AND ticker = ? AND as_of = ?",
+        pid, old_prob, old_cal, old_cal_version = self.conn.execute(
+            "SELECT id, prob_raw, prob_calibrated, calibrator_version FROM predictions "
+            "WHERE run_id = ? AND ticker = ? AND as_of = ?",
             (self.run_id, ticker, as_of),
         ).fetchone()
-        if abs(old_prob - prob) > 1e-12:
+        same_cal = (old_cal is None and prob_calibrated is None) or (
+            old_cal is not None
+            and prob_calibrated is not None
+            and abs(old_cal - prob_calibrated) <= 1e-12
+        )
+        if abs(old_prob - prob) > 1e-12 or not same_cal or old_cal_version != calibrator_version:
             # Never overwrite (rule 3): a run_id is one model, so a new number means a new run.
             raise ValueError(
-                f"{self.run_id} already logged {ticker} at {as_of} with p={old_prob}, "
-                f"not {prob}: use a new run_id"
+                f"{self.run_id} already logged {ticker} at {as_of} with p={old_prob} "
+                f"(calibrated {old_cal}, {old_cal_version}), not {prob} "
+                f"(calibrated {prob_calibrated}, {calibrator_version}): use a new run_id"
             )
         return pid
 
-    def step(self, ticker: str, as_of: str, prob: float) -> StepResult:
-        """Decide and record one simulated trade (or none). Safe to repeat."""
+    def step(
+        self,
+        ticker: str,
+        as_of: str,
+        prob: float,
+        prob_calibrated: float | None = None,
+        calibrator_version: str | None = None,
+    ) -> StepResult:
+        """Decide and record one simulated trade (or none). Safe to repeat.
+
+        With a calibrated probability, both numbers and the calibrator version
+        are logged (rule 5) and the trade is decided on the calibrated one.
+        """
         _parse(as_of)  # rejects anything but the one UTC format
+        if (prob_calibrated is None) != (calibrator_version is None):
+            raise ValueError("prob_calibrated and calibrator_version come together")
         with self.conn:  # one transaction: prediction and trade land together or not at all
             quote = self.quote_at(ticker, as_of)
-            pid = self._log_prediction(ticker, as_of, prob, quote)
+            pid = self._log_prediction(
+                ticker, as_of, prob, quote, prob_calibrated, calibrator_version
+            )
+            if prob_calibrated is not None:
+                prob = prob_calibrated  # the number we would act on
 
             done = self.conn.execute(
                 "SELECT 1 FROM trades WHERE prediction_id = ?", (pid,)
