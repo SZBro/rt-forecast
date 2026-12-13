@@ -15,6 +15,27 @@ Entry format:
 
 ---
 
+## 2026-12-13: Check Kaggle-to-KXRT prior transfer
+- **What:** Added `uv run rt-prior-model --transfer-dev` to fit the selected metadata-plus-genre Fresh-rate model on all usable Kaggle examples and score its zero-review updater forecasts on priced KXRT dev markets. The model's predicted `N` is not used; the train-only task #29 prior supplies strength and review-count assumptions. The comparison uses the same contracts for the model, market, and prior-only forecast, with film-level 90% confidence intervals.
+- **Why:** Test out-of-domain KXRT transfer before integration while keeping KXRT test outcomes out of training, feature generation, and model selection.
+- **Results:** The dev cohort has 20 films; 19/20 were scoreable at each horizon. At 7d / 3d / 24h, model Brier was 0.278 / 0.295 / 0.305, versus market 0.136 / 0.028 / 0.014 and task #29 prior 0.235 / 0.257 / 0.269. The paired film-level 90% Brier-difference intervals were wholly positive versus both market and prior at all horizons. The run skipped 74 / 13 / 0 unpriced markets and 16 unlinked markets per horizon. The Kaggle-trained p candidate did not transfer to this dev cohort; KXRT test remains untouched.
+- **Files:** `src/rt_forecast/models/prior_model.py`, `tests/test_prior_model.py`, `README.md`, `LOG.md`.
+- **Where:** `model/v1` (#34/#35 model transfer check). By: Claude, requested by Chris.
+
+## 2026-12-13: Run controlled prior-model feature ablations
+- **What:** Added matched metadata-only, metadata-plus-genre, metadata-plus-people, and full-feature LightGBM variants to the Kaggle walk-forward report. Each variant uses identical folds, training/validation films, sample weights, and model settings; the report prints fold scores and mean error deltas versus the full model.
+- **Why:** Measure whether each feature family contributes to the prior model without conflating feature changes with fold assignments or hyperparameter tuning.
+- **Results:** On 10,951 usable Kaggle films, metadata-plus-genre and full features had identical mean errors: p-weighted MSE 0.0603, p-weighted MAE 0.2061, N-MAE 35.1, N-RMSE 55.9. Metadata-only and metadata-plus-people were also identical: 0.0645, 0.2140, 36.1, and 57.7. Thus genre features improved the proxy metrics; people histories showed no measurable benefit in this run. Coverage remains just 6/10,951 director and 16/10,951 writer examples. These are exploratory Kaggle-proxy results; no KXRT test data was used.
+- **Files:** `src/rt_forecast/models/prior_model.py`, `tests/test_prior_model.py`, `README.md`, `LOG.md`.
+- **Where:** `model/v1` (#34 model follow-up). By: Claude, requested by Chris.
+
+## 2026-12-13: Add writer baselines and report coverage
+- **What:** Added a writer-only comparison to the Kaggle LightGBM walk-forward report and the KXRT dev prior comparison. The dev report now prints scored films against the full cohort, and `rt-director-genre-baseline` is registered as a project command. README model guidance now includes writer baselines.
+- **Why:** Writer history is a model feature, so it needs an isolated baseline; coverage must be visible to avoid reading sparse-history scores as representative.
+- **Results:** On the current database, LightGBM's mean fold p-weighted MSE was 0.0603 versus genre 0.0672 and global 0.0720; N-MAE was 35.1 versus 38.3 and 41.4. The writer-only Kaggle baseline scored just 16 films in one fold (p-MSE 0.0746, N-MAE 77.3), and director scored six in one fold, so neither history baseline supports a strong conclusion. On KXRT dev at 24 hours, scoreable coverage was director 3/20, writer 5/20, genre 16/20; writer Brier was 0.409 versus market 0.008 and #29 prior 0.254 on its five-film subset. Treat these small, selected samples as diagnostic, not evidence of live transfer.
+- **Files:** `src/rt_forecast/models/prior_model.py`, `src/rt_forecast/models/director_genre_baseline.py`, `tests/test_prior_model.py`, `tests/test_director_genre_baseline.py`, `pyproject.toml`, `README.md`, `LOG.md`.
+- **Where:** `model/v1` (#34/#35 model evaluation follow-up). By: Claude, requested by Chris.
+
 ## 2026-12-13: Close cross-PR review nits
 - **What:** The director/writer history feature now falls back to pre-2021 Kaggle films, using Fresh reviews published strictly before `as_of`; a Kalshi settlement takes precedence when both sources cover a film. Release ordering uses exact dates when both exist, otherwise it accepts only a strictly earlier year. The legacy date migration copies `original_release_date` into a NULL `release_date`, and the title matcher no longer queries the removed column. Added a normalized alias for `Star Wars: The Mandalorian and Grogu`; corrected the stale KXRT-SEND subtitle fixture and changed the updater probability test to use real integer thresholds. Repaired a missing closing bracket in the merged `uv.lock`. Existing #7 importer tests continue to cover rerun raw-file/hash stability, duplicate reviews, Wikidata-row reuse, and release-date preservation/fill.
 - **Why:** Historical review labels extend director/writer coverage beyond the short KXRT settlement history without using post-`as_of` reviews or guessing same-year ordering. Migration and matching should preserve usable release dates without depending on a removed schema column. The #33 check needs to distinguish observed half-up ties from a 99-cap claim.

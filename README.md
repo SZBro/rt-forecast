@@ -116,10 +116,10 @@ as `Star Wars: The Mandalorian and Grogu` versus Wikidata's
 titles; ambiguous or differently numbered sequels are left unlinked for manual
 review.
 
-## Director and genre baselines
+## Director, writer, and genre baselines
 
 After matching KXRT films to Wikidata, run `uv run rt-director-genre-baseline`
-to score director-average and genre-average priors on dev markets at 7 days,
+to score director-, writer-, and genre-average priors on dev markets at 7 days,
 3 days, and 24 hours before settlement. Each average uses only earlier films
 whose Kalshi settlement was posted by that market's `as_of`. For pre-2021
 films without a usable Kalshi score, the feature can use the Fresh fraction of
@@ -132,8 +132,9 @@ Fresh probability; its strength and review-count assumptions match the
 prior-only forecast from task #29. The report compares Brier score and log loss
 with both Kalshi's price and that prior-only forecast on the same priced
 markets, with paired film-level confidence intervals for Brier-score
-differences. Films without a linked record or eligible point-in-time history
-are reported as skipped, not assigned a fallback average.
+differences. The report shows scoreable films against the full dev cohort.
+Films without a linked record or eligible point-in-time history are reported
+as skipped, not assigned a fallback average.
 
 ## LightGBM prior model
 
@@ -155,13 +156,34 @@ KXRT test/live splits unchanged. Training features include release timing,
 runtime, rating, distributor, genre indicators, and point-in-time prior-film
 Fresh-rate/count histories by genre, director, and writer. The person histories
 use linked `film_people` credits and therefore have limited coverage. The
-global, genre, and director historical priors are scored beside LightGBM on the
-same eligible validation films. Since Kaggle films have no Kalshi prices, these
-scores are not directly comparable to #35's market Brier/log-loss results.
+global, genre, director, and writer historical priors are scored beside
+LightGBM on the same eligible validation films. Since Kaggle films have no
+Kalshi prices, these scores are not directly comparable to #35's market
+Brier/log-loss results.
 
-The report prints weighted p errors, N errors, and fold-averaged LightGBM gain
+The report also compares metadata-only, metadata-plus-genre,
+metadata-plus-people, and full-feature LightGBM variants on the same fold films
+with identical weights and model settings. It prints per-fold errors and the
+variants' mean error difference from the full model. This is a controlled
+feature-family ablation, not hyperparameter tuning. The report also prints
+weighted p errors, N errors, and fold-averaged full-model LightGBM gain
 importance. Gain ranks features used by the fitted trees; it is not causal
 evidence.
+
+To check transfer to KXRT without using its held-out test split, run:
+
+```bash
+uv run rt-prior-model --transfer-dev
+```
+
+This fits the selected metadata-plus-genre Fresh-rate model on all usable
+Kaggle examples and evaluates it only on priced KXRT dev markets. The predicted
+Fresh rate uses the task #29 train-only Beta strength and review-count
+assumptions, with zero observed reviews, so the comparison isolates `p`;
+LightGBM's `N` prediction is not used. The report compares Brier score and log
+loss with Kalshi and the task #29 prior on identical contracts and includes
+film-level 90% confidence intervals. It does not evaluate or tune on the KXRT
+test split.
 
 ## Wikidata film metadata
 
