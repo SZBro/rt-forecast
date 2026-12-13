@@ -22,12 +22,26 @@ def conn(tmp_path):
         yield conn
 
 
-def add_film(conn, title, release_date):
+def add_film(conn, title, release_date, release_year=None, kaggle_id=None):
+    if release_year is None and release_date is not None:
+        release_year = int(release_date[:4])
     cursor = conn.execute(
-        "INSERT INTO films (title, release_date, created_at) VALUES (?, ?, ?)",
-        (title, release_date, NOW),
+        "INSERT INTO films (title, release_date, release_year, kaggle_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (title, release_date, release_year, kaggle_id, NOW),
     )
     return cursor.lastrowid
+
+
+def add_kaggle_review(conn, film_id, critic, label, published_date):
+    conn.execute(
+        """
+        INSERT INTO reviews (film_id, critic_name, outlet, rt_label, source,
+                             published_date, first_seen_at)
+        VALUES (?, ?, 'Kaggle outlet', ?, 'kaggle', ?, ?)
+        """,
+        (film_id, critic, label, published_date, NOW),
+    )
 
 
 def add_market(conn, film_id, event, settled_at, score, threshold=60):
@@ -73,6 +87,8 @@ def test_director_average_excludes_target_future_releases_and_unavailable_scores
 
     add_market(conn, previous_a, "PREVA", "2020-03-10T00:00:00Z", 80, threshold=60)
     add_market(conn, previous_a, "PREVA", "2020-03-10T00:00:00Z", 80, threshold=70)
+    add_kaggle_review(conn, previous_a, "Kaggle Fresh", "fresh", "2020-03-05")
+    add_kaggle_review(conn, previous_a, "Kaggle Rotten", "rotten", "2020-03-06")
     add_market(conn, previous_b, "PREVB", "2023-08-10T00:00:00Z", 60)
     add_market(conn, target, "TARGET", "2024-07-01T00:00:00Z", 0)
     add_market(conn, future, "FUTURE", "2024-07-05T00:00:00Z", 100)
@@ -168,6 +184,35 @@ def test_writer_track_record_excludes_later_releases(conn):
 
     record = writer_track_record(conn, target, "2024-07-10T00:00:00Z")
     assert record == TrackRecord(average_score=70, film_count=2)
+
+
+def test_people_track_records_use_pre_2021_kaggle_reviews_as_of_and_year_order(conn):
+    person = conn.execute(
+        "INSERT INTO people (name, created_at) VALUES ('Shared person', ?)",
+        (NOW,),
+    ).lastrowid
+    prior = add_film(conn, "Kaggle prior", None, release_year=2019, kaggle_id="m/prior")
+    recent = add_film(conn, "Recent Kaggle", None, release_year=2022, kaggle_id="m/recent")
+    same_year = add_film(conn, "Ambiguous year", None, release_year=2024, kaggle_id="m/same-year")
+    target = add_film(conn, "Target", "2024-06-15")
+    for film_id in (prior, recent, same_year, target):
+        conn.executemany(
+            "INSERT INTO film_people (film_id, person_id, role) VALUES (?, ?, ?)",
+            [(film_id, person, "director"), (film_id, person, "writer")],
+        )
+
+    add_kaggle_review(conn, prior, "Prior Fresh", "fresh", "2020-01-03")
+    add_kaggle_review(conn, prior, "Prior Rotten", "rotten", "2024-07-09")
+    add_kaggle_review(conn, prior, "Same-day Fresh", "fresh", "2024-07-10")
+    add_kaggle_review(conn, recent, "Recent Rotten", "rotten", "2024-07-08")
+    add_kaggle_review(conn, same_year, "Same-year Fresh", "fresh", "2020-01-03")
+
+    as_of = "2024-07-10T12:00:00Z"
+    assert director_track_record(conn, target, as_of) == TrackRecord(50, 1)
+    assert writer_track_record(conn, target, as_of) == TrackRecord(50, 1)
+
+    before_second_review = "2024-07-09T12:00:00Z"
+    assert director_track_record(conn, target, before_second_review) == TrackRecord(100, 1)
 
 
 @pytest.mark.parametrize(

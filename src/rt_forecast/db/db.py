@@ -109,6 +109,11 @@ def _rename_columns(conn: sqlite3.Connection) -> None:
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         if old_column in existing and new_column not in existing:
             conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old_column} TO {new_column}")
+        elif old_column in existing and new_column in existing:
+            conn.execute(
+                f"UPDATE {table} SET {new_column} = {old_column} "
+                f"WHERE {new_column} IS NULL AND {old_column} IS NOT NULL"
+            )
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:

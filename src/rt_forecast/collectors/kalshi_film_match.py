@@ -44,6 +44,9 @@ _NUMBER_WORDS = {
     "ten": "10",
 }
 _NUMBER_MARKERS = {"part", "chapter", "volume", "vol"}
+_TITLE_ALIASES = {
+    "star wars the mandalorian and grogu": "the mandalorian and grogu",
+}
 
 
 @dataclass(frozen=True)
@@ -90,11 +93,8 @@ def _normalize_title(title: str | None) -> str:
 def _film_year(film: sqlite3.Row) -> int | None:
     if film["release_year"] is not None:
         return int(film["release_year"])
-    for column in ("release_date", "original_release_date"):
-        value = film[column] if column in film.keys() else None
-        if value:
-            return int(value[:4])
-    return None
+    release_date = film["release_date"]
+    return int(release_date[:4]) if release_date else None
 
 
 def match_kalshi_films(conn: sqlite3.Connection) -> MatchResult:
@@ -114,13 +114,8 @@ def match_kalshi_films(conn: sqlite3.Connection) -> MatchResult:
     if not events:
         return MatchResult([], [])
 
-    film_columns = {row["name"] for row in conn.execute("PRAGMA table_info(films)")}
-    date_fields = [
-        f"{column} AS {column}" if column in film_columns else f"NULL AS {column}"
-        for column in ("release_date", "original_release_date")
-    ]
     films = conn.execute(
-        f"""SELECT film_id, title, release_year, {", ".join(date_fields)}
+        """SELECT film_id, title, release_year, release_date
             FROM films
             ORDER BY film_id"""
     ).fetchall()
@@ -136,6 +131,7 @@ def match_kalshi_films(conn: sqlite3.Connection) -> MatchResult:
     for event in events:
         title = event["clean_title"] or ""
         key = _normalize_title(title)
+        key = _TITLE_ALIASES.get(key, key)
         event_year = int(event["release_date"][:4]) if event["release_date"] else None
         title_candidates = by_title.get(key, [])
         if event_year is None:

@@ -45,10 +45,10 @@ def test_clean_title_uses_subtitle_only_when_it_appears_in_event_title():
         "KXRT-SEND",
         "KXRT",
         '"Send Help" Rotten Tomatoes score?',
-        "Feb 2, 2026",
+        "Send Help",
         {},
     )
-    assert _clean_title(event) == ("Send Help", True)
+    assert _clean_title(event) == ("Send Help", False)
 
     event = Event(
         "KXRT-FILM",
@@ -67,7 +67,7 @@ def test_clean_title_fallback_strips_supported_rotten_tomatoes_suffixes():
         "Send Help · Rotten Tomatoes score",
         "Send Help | Rotten Tomatoes score?",
     ):
-        event = Event("KXRT-SEND", "KXRT", event_title, "Feb 2, 2026", {})
+        event = Event("KXRT-SEND", "KXRT", event_title, "Outdated subtitle", {})
         assert _clean_title(event) == ("Send Help", True)
 
 
