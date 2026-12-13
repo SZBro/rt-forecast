@@ -171,6 +171,15 @@ def test_a_resume_without_its_manifest_is_refused(conn, tmp_path):
         run_final(conn, setup, tmp_path / "elsewhere", now="2026-12-12T01:00:00Z")
 
 
+def test_a_film_that_left_the_test_split_still_blocks_a_resume(conn, tmp_path, monkeypatch):
+    setup = frozen(conn, gated=False)
+    run_final(conn, setup, tmp_path / "first", now=NOW)
+    # e.g. a corrected settlement date moves the only test film out of the split
+    monkeypatch.setattr(final_eval, "events_in", lambda _conn, _split: [])
+    with pytest.raises(AlreadyScored, match="missing"):
+        run_final(conn, setup, tmp_path / "elsewhere", now="2026-12-12T01:00:00Z")
+
+
 def test_the_manifest_freezes_the_exact_test_set(conn, tmp_path):
     setup = frozen(conn, gated=False)
     p = plan(conn, setup)

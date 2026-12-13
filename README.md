@@ -89,6 +89,10 @@ Adding a package: `uv add <name>` (or `uv add --dev <name>` for dev tools), then
 
 Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tests in `tests/`. Data is written to `data/` (not committed).
 
+## Server
+
+The collector, live predictions and nightly backup run on a small Linode server. How to set it up, update it, load the history and check it: [`docs/deploy.md`](docs/deploy.md).
+
 ## Kalshi Backfill
 
 After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch event titles

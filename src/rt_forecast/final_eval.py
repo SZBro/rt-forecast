@@ -139,17 +139,17 @@ def other_runs_on_test(conn, events: list[str], allowed: list[str]) -> list[str]
     return [r[0] for r in rows if r[0] not in allowed]
 
 
-def own_predictions(conn, events: list[str], run_ids: list[str]) -> bool:
-    """Whether these run ids already logged a prediction on a test-film market."""
-    if not events or not run_ids:
+def own_predictions(conn, run_ids: list[str]) -> bool:
+    """Whether these run ids already logged any prediction, on any market.
+
+    By run id alone, not only on today's test films: a film that has since left
+    the test split still counts as already scored.
+    """
+    if not run_ids:
         return False
-    ev, ids = ",".join("?" * len(events)), ",".join("?" * len(run_ids))
+    ids = ",".join("?" * len(run_ids))
     row = conn.execute(
-        f"""
-        SELECT 1 FROM predictions p JOIN markets m ON m.ticker = p.ticker
-        WHERE m.event_ticker IN ({ev}) AND p.run_id IN ({ids}) LIMIT 1
-        """,
-        [*events, *run_ids],
+        f"SELECT 1 FROM predictions WHERE run_id IN ({ids}) LIMIT 1", run_ids
     ).fetchone()
     return row is not None
 
@@ -274,7 +274,7 @@ def run_final(conn, setup: Setup, report_dir: Path, now: str | None = None) -> l
             + ": rule 4 allows one test run, so this one is refused"
         )
     path = report_dir / f"test_{p.run_ids[0]}_manifest.json"
-    if not path.exists() and own_predictions(conn, p.events, p.run_ids):
+    if not path.exists() and own_predictions(conn, p.run_ids):
         raise AlreadyScored(
             f"this run already has test predictions but {path} is missing: "
             "the frozen test set cannot be checked, so the resume is refused"
