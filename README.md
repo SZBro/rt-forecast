@@ -89,6 +89,10 @@ Adding a package: `uv add <name>` (or `uv add --dev <name>` for dev tools), then
 
 Code lives in `src/rt_forecast/` (`collectors`, `db`, `features`, `models`); tests in `tests/`. Data is written to `data/` (not committed).
 
+## Server
+
+The collector, live predictions and nightly backup run on a small Linode server. How to set it up, update it, load the history and check it: [`docs/deploy.md`](docs/deploy.md).
+
 ## Kalshi Backfill
 
 After `rt-backfill-kalshi`, run `uv run rt-kalshi-titles` to fetch event titles
@@ -180,6 +184,48 @@ On re-import, existing non-null descriptive fields (title, MPAA rating, runtime,
 and distributor) are preserved; Wikidata fills only missing values. The chosen
 release year/date are refreshed on every import so precision corrections take
 effect.
+
+## No proven edge, no trade
+
+The trader only trades in horizon buckets (7d / 3d / 24h before settlement)
+where the model's out-of-sample dev Brier beat the market's on the same rows,
+by at least 0.01 and with a 90% film-level CI below zero. The gate is built
+from a dev backtest run and frozen as `data/models/gates/<version>.json`.
+
+```bash
+uv run rt-gate --run-id bt-dev-...                  # raw run, or an --calibrator-cv run
+uv run rt-backtest --gate gate-v1-XXXX              # blocked decisions are logged as 'gated'
+```
+
+## Live predictions
+
+One pass decides every open film's markets at the backtest's own decision
+points, through the same forecaster, calibrator, gate and simulated trader.
+It writes `predictions`, simulated `trades` and one `live_passes` row. Reruns
+never duplicate a trade. A gate is required unless you pass `--no-gate`.
+
+```bash
+uv run rt-predict-once --gate gate-v1-XXXX          # or set RT_LIVE_GATE in .env
+uv run rt-predict-once --gate gate-v1-XXXX --loop   # a pass every 15 minutes
+```
+
+On the server, `deploy/systemd/rt-predict.{service,timer}` run it 5 minutes
+after each collector pass.
+
+## Dashboard
+
+A Streamlit page with four views: an overview with the headline result, each
+film's Kalshi price next to our forecast with simulated trades, a backtest run's
+running P&L and Brier by horizon, and a reliability curve (raw vs calibrated).
+
+```bash
+uv run rt-dashboard                  # data/rt.db (or $RT_DB_PATH), opens at localhost:8501
+uv run rt-dashboard --db other.db --port 8600
+```
+
+It opens the database read-only and shows times in Pacific. Test-split films
+and runs stay hidden unless you pass `--show-test`, because the test set is
+scored once, at the end.
 
 ## Roadmap
 

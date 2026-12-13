@@ -33,7 +33,7 @@ from collections import Counter
 from contextlib import closing
 from datetime import timedelta
 
-from rt_forecast.db.db import get_connection, load_settings, to_utc_iso
+from rt_forecast.db.db import get_connection, init_db, load_settings, to_utc_iso
 from rt_forecast.models.market_baseline import HORIZONS_HOURS, price_at
 from rt_forecast.splits import events_in
 from rt_forecast.trading.rules import TraderConfig
@@ -124,7 +124,9 @@ def main(argv: list[str] | None = None) -> None:
     run_id = args.run_id or f"sim-{args.split}-{prob_spec}-{fingerprint}"
 
     load_settings()
-    with closing(get_connection()) as conn:
+    # init_db() adds columns newer code writes (e.g. predictions.calibrator_version)
+    # to an older database, so the trader's inserts don't fail on it.
+    with closing(get_connection(init_db())) as conn:
         events = events_in(conn, args.split)
         trader = SimTrader(conn, cfg, run_id, model_version, run_mode="backtest")
         outcomes: Counter[str] = Counter()
