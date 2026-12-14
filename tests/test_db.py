@@ -22,6 +22,7 @@ EXPECTED_TABLES = {
     "rss_feed_state",
     "classifications",
     "predictions",
+    "live_passes",
     "trades",
 }
 

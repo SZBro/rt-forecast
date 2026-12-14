@@ -1,0 +1,16 @@
+# rt-forecast: run rt-predict.service every 15 minutes, 5 minutes after each
+# collector pass (rt-collect.timer runs on the quarter hour), UTC.
+# A decision point is handled by the first pass after it; points more than
+# 60 minutes old are skipped as 'missed' rather than filled at an old price.
+# Install: /etc/systemd/system/rt-predict.timer, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now rt-predict.timer
+[Unit]
+Description=rt-forecast: live prediction pass every 15 minutes
+
+[Timer]
+OnCalendar=*:05/15
+Persistent=true
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

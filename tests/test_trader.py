@@ -275,3 +275,16 @@ def test_cli_runs_on_dev_and_reruns_cleanly(conn, tmp_path, monkeypatch, capsys)
     assert "trade 3," in first and "P&L" in first
     cli_main([])
     assert "trade 0, duplicate 3," in capsys.readouterr().out
+
+
+def test_cli_migrates_an_older_database_first(conn, tmp_path, monkeypatch, capsys):
+    """Chris's #59 review: a database from before calibrator_version must not break rt-sim-trade."""
+    conn.execute("ALTER TABLE predictions DROP COLUMN calibrator_version")
+    add_market(conn, "KXRT-A-60", result="yes", settled_at=SETTLES)
+    for h in range(1, 200):
+        ts = to_utc_iso(_parse(SETTLES) - timedelta(hours=h))
+        add_snapshot(conn, "KXRT-A-60", ts, 0.40, 0.45, source="candlestick")
+    conn.commit()
+    monkeypatch.setenv("RT_DB_PATH", str(tmp_path / "rt.db"))
+    cli_main([])
+    assert "trade 3," in capsys.readouterr().out
