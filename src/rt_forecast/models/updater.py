@@ -108,12 +108,11 @@ class ReviewCounts:
 
 
 # ---------------------------------------------------------------------------
-# Drift correction hook (TODO: fit once real review data exists)
+# Drift correction hook (the Kaggle replay fits an optional correction)
 # ---------------------------------------------------------------------------
-# Early reviews tend to be kinder than late ones, so a film's score usually
-# drifts down after the embargo lifts. A drift correction takes the posterior
-# Beta and returns the Beta to use for the reviews still to come, e.g. by
-# shifting its mean down depending on how many reviews are in so far.
+# A correction takes the posterior Beta and returns the Beta to use for the
+# reviews still to come. The default stays uncorrected; the historical Kaggle
+# holdout did not show an improvement from its fitted correction.
 # Signature: (alpha_post, beta_post, n_so_far, as_of) -> (alpha, beta).
 DriftCorrection = Callable[[float, float, int, str], tuple[float, float]]
 

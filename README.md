@@ -144,6 +144,23 @@ for Fresh probabilities. The train-only model is saved to
 `predict_label()` provide the interface for labeling incoming RSS review text.
 Use `--movies`, `--reviews`, `--dev-start`, and `--output` to override defaults.
 
+## Replay real review timelines
+
+Run `uv run rt-replay-real-reviews` to replay the dated Kaggle reviews through
+the Beta-Binomial updater. It keeps only films where the deduplicated, dated
+Fresh/Rotten reviews reproduce Kaggle's final review counts and score using
+the verified nearest, half-up rounding rule (#33). The default chronological
+split fits the prior and early-review drift correction on films released
+before 2016, then reports drift and forecast errors on films released in 2016
+or later. Rotten Tomatoes pages are never scraped.
+
+The command writes `drift-metrics.csv` and a plot of raw and drift-corrected
+`P(final score > 50/70/90)` for three holdout films to
+`data/reports/real-reviews/`. Kaggle provides publication dates, not times, so
+reviews on the same date enter the replay together at the end of that UTC day.
+Use `--cutoff`, `--movies`, `--reviews`, `--output`, `--sims`, or `--films`
+to change the split, inputs, output, simulation count, or plotted film slugs.
+
 ## Wikidata film metadata
 
 Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:
