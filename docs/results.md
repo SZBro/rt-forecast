@@ -185,15 +185,15 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
    most likely early (7 days out), before or as the first reviews land.
 4. **Calibration can't add knowledge.** A forecast that is the same for every
    film can be rescaled but can't tell films apart.
-5. **A bigger model isn't automatically a better one** (#36). Chris trained a
-   LightGBM prior on the Kaggle Rotten Tomatoes data. On dev (19 of 20 films
-   covered at each horizon) it scored worse than the simple prior at every
-   horizon, with the paired 90% intervals entirely above zero. So it was not
-   adopted, and it never touched the test set. This shows the model didn't
-   carry over to 2026 films, not yet why. Likely causes, untested: Kaggle
-   ends about 2020 and scores and review counts have shifted since; its
-   labels don't exactly match how Kalshi settles; and Wikidata covers
-   the 2026 films' features less completely.
+5. **A bigger model isn't automatically a better one (#36).** Chris trained a
+   LightGBM prior on Kaggle Rotten Tomatoes data and compared controlled
+   feature-family ablations on the walk-forward folds. Genre features improved
+   the Kaggle proxy, while director/writer history contributed little because
+   it covered only 6/10,951 and 16/10,951 films, respectively. On KXRT dev,
+   the metadata-plus-genre candidate covered 19 of 20 films at each horizon
+   and scored worse than the simple prior at every horizon, with the paired
+   90% intervals entirely above zero. It was therefore not adopted and never
+   touched the test set.
 6. **The dev result held on test.** Everything above was decided on dev. The
    one test run (section 7) came out the same way: the market far ahead, the
    ungated trader losing about a third of its spend, the gate making no
