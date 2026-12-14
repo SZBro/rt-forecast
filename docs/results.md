@@ -278,6 +278,36 @@ Report files (not in git): `data/reports/backtest_final-test-…49cdd58a.txt`
 (gated), `…-3b152ad1.txt` (ungated), each with a per-film CSV, and the
 manifest `test_final-test-…49cdd58a_manifest.json`.
 
+## 8. Historical real-review replay
+
+`uv run rt-replay-real-reviews` replays the dated Kaggle reviews through the
+same Beta-Binomial updater, using nearest, half-up Tomatometer rounding from
+#33. It does not scrape Rotten Tomatoes. The 2016-01-01 chronological split
+fits the prior and drift offsets on 13,140 complete earlier-film timelines,
+then evaluates on 2,473 later films. A timeline is included only when its
+deduplicated, dated Fresh/Rotten rows reproduce Kaggle's final Fresh and Rotten
+counts and score. Reviews published on the same calendar day are included
+together because Kaggle provides no review times.
+
+On the holdout, the first available publication-date snapshot is 3.05 points
+above the final score on average (23.48-point MAE, 2,321 films); after 20
+reviews the bias is 0.67 points (5.48-point MAE, 1,564 films). At 80 reviews,
+the bias is effectively zero and MAE is 2.60 points (750 films). These
+snapshots are date-grouped: the first snapshot can contain multiple reviews.
+The measured early-to-final offset is smaller than a row-by-row replay would
+suggest.
+
+The correction is fitted on the earlier films and shifts the posterior Fresh
+rate toward the average rate of later reviews. It did **not** improve on the
+later holdout: at the first snapshot, future-review-rate MAE was 17.95 points
+raw vs 18.01 corrected; expected-final-score MAE was 16.45 vs 16.50. The
+correction remains an explicit updater hook for replay and plots, but is not
+enabled in live forecasting until more representative data supports it.
+Detailed results are in `data/reports/real-reviews/drift-metrics.csv`; the
+three-film probability plot is
+`data/reports/real-reviews/probabilities-over-time.png` (generated, not
+committed).
+
 ## Suggested dashboard screenshots
 
 1. **Overview tab, runs table**: raw, calibrated (in-sample and
