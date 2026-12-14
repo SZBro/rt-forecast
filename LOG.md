@@ -15,6 +15,13 @@ Entry format:
 
 ---
 
+## 2026-12-13: Document LightGBM dev comparison and non-adoption
+- **What:** Added the Kaggle-trained LightGBM transfer results to `docs/results.md`, with a dev-only table comparing Brier scores and film-level 90% intervals against Kalshi and the task #29 prior at 7d, 3d, and 24h. Clarified that the prior-only model remains the backtest/live forecast and that the evaluated LightGBM candidate will not be integrated.
+- **Why:** Preserve the training/evaluation work and its negative transfer result for review without promoting an unproven candidate. No KXRT test outcomes were used in model training, the dev comparison, or the adoption decision.
+- **Results:** The LightGBM candidate had worse Brier scores than both comparators at all three horizons on 19/20 dev films.
+- **Files:** `docs/results.md`, `LOG.md`.
+- **Where:** `model/v1` (#36 model training/evaluation PR). By: Claude, requested by Chris.
+
 ## 2026-12-13: Check Kaggle-to-KXRT prior transfer
 - **What:** Added `uv run rt-prior-model --transfer-dev` to fit the selected metadata-plus-genre Fresh-rate model on all usable Kaggle examples and score its zero-review updater forecasts on priced KXRT dev markets. The model's predicted `N` is not used; the train-only task #29 prior supplies strength and review-count assumptions. The comparison uses the same contracts for the model, market, and prior-only forecast, with film-level 90% confidence intervals.
 - **Why:** Test out-of-domain KXRT transfer before integration while keeping KXRT test outcomes out of training, feature generation, and model selection.
