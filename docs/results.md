@@ -1,8 +1,18 @@
-# Results so far (draft for the final report, #45)
+# Results (final report, #45)
 
-*Draft of December 9, 2026 (backtest numbers updated Dec 11). All numbers are from the 20 **dev** films, from actual
-runs on our local database. The test set has not been touched (see the last
-section). Times in tables are hours before Kalshi's scheduled settlement.*
+*Draft of December 9, 2026; backtest numbers updated Dec 11; test-set results
+added Dec 13. Sections 4 to 6 are from the 20 **dev** films. Section 7 is the
+one-time run on the 17 **test** films, made once with a setup frozen before
+any test result was seen. Every number is from an actual run on our local
+database. Times in tables are hours before Kalshi's scheduled settlement.*
+
+**In one paragraph.** Our prior-only forecast lost clearly to the Kalshi price
+on both dev and test (test Brier 0.264 vs the market's 0.028). A trader that
+acts on it anyway loses about a third of what it spends: −$523.75 on test.
+Our "no proven edge, no trade" gate, built on dev before the test run, blocked
+every one of the 852 test decisions, so the frozen system lost nothing. A
+LightGBM prior trained on Kaggle data (#36) scored worse than the simple prior
+on dev, so it was not adopted.
 
 ## 1. The question
 
@@ -180,6 +190,21 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
    most likely early (7 days out), before or as the first reviews land.
 4. **Calibration can't add knowledge.** A forecast that is the same for every
    film can be rescaled but can't tell films apart.
+5. **A bigger model isn't automatically a better one (#36).** Chris trained a
+   LightGBM prior on Kaggle Rotten Tomatoes data and compared controlled
+   feature-family ablations on the walk-forward folds. Genre features improved
+   the Kaggle proxy, while director/writer history contributed little because
+   it covered only 6/10,951 and 16/10,951 films, respectively. On KXRT dev,
+   the metadata-plus-genre candidate covered 19 of 20 films at each horizon
+   and scored worse than the simple prior at every horizon, with the paired
+   90% intervals entirely above zero. It was therefore not adopted and never
+   touched the test set. Additionally, this model contained an unresolved
+   genre mismatch, which slipped through testing until after we decided not
+   to proceed with the model.
+6. **The dev result held on test.** Everything above was decided on dev. The
+   one test run (section 7) came out the same way: the market far ahead, the
+   ungated trader losing about a third of its spend, the gate making no
+   trades.
 
 ## 6. What it would take to beat the market
 
@@ -214,11 +239,96 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
   The live collector records real sizes, which will show whether any edge
   survives the actual liquidity.
 
-## 7. Test set
+## 7. Test set (17 films, run once on Dec 13)
 
-**TBD (#44, run once at the end).** The frozen model, calibrator and gate will
-be scored once on the 17 test films, and that number will be reported as it
-comes out.
+**Frozen setup (decided Dec 11, before any test result was seen).**
+
+| Part | Frozen choice |
+|---|---|
+| Model | `prior-only-v2-n150-sd75-nearest-sims20000-seed0` |
+| Calibrator | none |
+| Gate | `gate-v1-31307a3a` (built on the raw dev run; closed in all three buckets; file SHA-256 `42181fd9af8b4f0c97bdf0622164a954289647fa30a0ce7c572843ddae8455a5`) |
+| Trader | rt-backtest defaults: $1,000 bankroll, 3% margin, 1/4 Kelly, $50 / $100 / $500 caps, 6-hour stale limit, 25 contracts assumed depth |
+| Declared comparison | the same setup without the gate, in the same run |
+
+Why this setup: on dev, calibration made forward-in-time results worse
+(Brier 0.263 isotonic and 0.264 Platt vs 0.255 raw), so the raw forecast is
+the honest choice. The gate is the trading rule we would actually use. With
+every bucket closed, we expected zero trades on test; the ungated comparison
+shows what trading would have done instead. The LightGBM prior (#36) was not
+ready in time to be frozen, and was later not adopted.
+
+**The run.** `uv run rt-test-eval --no-calibrator --gate gate-v1-31307a3a
+--final`, run once on Dec 13 at 20:23 UTC, on `main` at commit `6c330e8`
+with a clean working tree. Before the run the dry run showed the test films
+untouched and the gate file's hash matched the one above. The manifest
+written before scoring records 17 films, 284 markets and 852 decision points
+per run, with test-set fingerprint `c6cf342d…`.
+
+**Forecast vs market (test).**
+
+| Before settlement | Markets | Our Brier | Market Brier | Ours − market [90% CI] |
+|---|---|---|---|---|
+| 7 days | 221 | 0.263 | 0.066 | +0.196 [+0.145, +0.246] |
+| 3 days | 280 | 0.264 | 0.018 | +0.247 [+0.199, +0.294] |
+| 24 hours | 284 | 0.265 | 0.009 | +0.256 [+0.209, +0.302] |
+| All | 785 | 0.264 | 0.028 | +0.236 [+0.188, +0.281] |
+
+Same picture as dev (section 4a): the market wins at every horizon by a wide
+margin, and the gap grows toward settlement. The market was even sharper on
+test than on dev (0.028 vs 0.051 overall). Our forecasts were also badly
+calibrated on test: markets we gave under 10% came true 56% of the time.
+The test films scored a little higher on average than the train films our
+base rate came from (final score 69.8 vs 67.6), but mostly a forecast that is
+the same for every film can't pick out the films that score high.
+
+**Trading (test, $1,000 simulated bankroll).**
+
+| Run | Trades | Money spent (incl. fees) | P&L | Return on money spent |
+|---|---|---|---|---|
+| **Frozen setup: raw + gate `gate-v1-31307a3a`** | **0** (852 gated) | **$0** | **$0** | n/a |
+| Declared comparison: same, no gate | 703 | $1,568.75 (fees $61.98) | −$523.75 | −33.4% |
+
+Without the gate, the trader would have lost money on 14 of 17 films and
+ended with $476.25 of its $1,000, close to dev's −35.5%. With the gate, which
+was built only from dev evidence, it sat out every decision. **On films it
+had never seen, the gate saved the simulated bankroll $523.75.** That is the
+project's main result: we did not find an edge over the market, and the
+system correctly refused to act as if it had one.
+
+Report files (not in git): `data/reports/backtest_final-test-…49cdd58a.txt`
+(gated), `…-3b152ad1.txt` (ungated), each with a per-film CSV, and the
+manifest `test_final-test-…49cdd58a_manifest.json`.
+
+## 8. Historical real-review replay
+
+`uv run rt-replay-real-reviews` replays the dated Kaggle reviews through the
+same Beta-Binomial updater, using nearest, half-up Tomatometer rounding from
+#33. It does not scrape Rotten Tomatoes. The 2016-01-01 chronological split
+fits the prior and drift offsets on 13,140 complete earlier-film timelines,
+then evaluates on 2,473 later films. A timeline is included only when its
+deduplicated, dated Fresh/Rotten rows reproduce Kaggle's final Fresh and Rotten
+counts and score. Reviews published on the same calendar day are included
+together because Kaggle provides no review times.
+
+On the holdout, the first available publication-date snapshot is 3.05 points
+above the final score on average (23.48-point MAE, 2,321 films); after 20
+reviews the bias is 0.67 points (5.48-point MAE, 1,564 films). At 80 reviews,
+the bias is effectively zero and MAE is 2.60 points (750 films). These
+snapshots are date-grouped: the first snapshot can contain multiple reviews.
+The measured early-to-final offset is smaller than a row-by-row replay would
+suggest.
+
+The correction is fitted on the earlier films and shifts the posterior Fresh
+rate toward the average rate of later reviews. It did **not** improve on the
+later holdout: at the first snapshot, future-review-rate MAE was 17.95 points
+raw vs 18.01 corrected; expected-final-score MAE was 16.45 vs 16.50. The
+correction remains an explicit updater hook for replay and plots, but is not
+enabled in live forecasting until more representative data supports it.
+Detailed results are in `data/reports/real-reviews/drift-metrics.csv`; the
+three-film probability plot is
+`data/reports/real-reviews/probabilities-over-time.png` (generated, not
+committed).
 
 ## Suggested dashboard screenshots
 

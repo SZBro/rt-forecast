@@ -2,8 +2,16 @@
 
 Predicting final Rotten Tomatoes Tomatometer scores and comparing them to Kalshi prediction-market prices.
 
-> **Status:** Week 1. Repo set up; data collectors in progress.
-> This is a 5-week class "Moonshot" project (Nov 16 to Dec 17, 2026) by a two-person team.
+> **Status:** finished for the class deadline (Dec 13, 2026). A 5-week "Moonshot" project (Nov 16 to Dec 13, 2026) by Skyler and Chris.
+
+## The result, in short
+
+- **We did not beat the market.** On 17 held-out test films, run once with a setup frozen beforehand, our forecast's Brier score was 0.264 against Kalshi's 0.028 (lower is better; the 90% interval of the gap is +0.19 to +0.28).
+- **Trading on it anyway would have lost money.** Without the safety gate, the simulated trader would have made 703 trades and lost $523.75 (−33.4% of what it spent) on a $1,000 bankroll.
+- **The safety gate caught it.** Our "no proven edge, no trade" gate, built from dev data only, blocked all 852 test decisions, so the frozen system lost nothing.
+- **Honest evaluation was the hard part.** In-sample calibration looked like it cut dev losses by three quarters; done forward in time, as a real trader would have to, it cut them by only a quarter, mostly by making smaller bets. A bigger LightGBM model trained on older Kaggle data scored worse than the simple prior, so it wasn't adopted.
+
+Full write-up with every table: [docs/results.md](docs/results.md). Change log: [LOG.md](LOG.md).
 
 ---
 
@@ -29,11 +37,13 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 
 | Component | What it does |
 |---|---|
-| **Prior model** | LightGBM on film features (director/writer track record, genre, distributor, release timing, festival premiere, embargo timing). Predicts the chance a review is Fresh and how many reviews to expect. |
-| **Review classifier** | Labels new reviews Fresh or Rotten. Baseline: TF-IDF + logistic regression. Main model: fine-tuned DistilBERT. An LLM is used as a benchmark. |
-| **Live updater** | Beta-Binomial update of the prior with the reviews so far, plus Monte Carlo simulation of the remaining reviews. Outputs P(score above X) for each Kalshi threshold. |
-| **Calibration** | Isotonic regression so a predicted 70% happens about 70% of the time. |
-| **Edge + simulated trader** | Compares calibrated odds to the order book after fees, sizes with fractional Kelly, and logs simulated trades at real prices (buy at the ask, sell at the bid, never more than the order book showed). Nothing is sent to Kalshi. |
+| **Prior** | Built: a base rate from training films, run through the live updater with zero reviews (the "prior-only" forecast). Tried and not adopted: a LightGBM prior trained on Kaggle data (#36), which scored worse on dev. Point-in-time director, writer and genre track records exist as features. |
+| **Review classifier** | Built: TF-IDF + logistic regression baseline (#38, PR #66). Not yet wired into the forecast. Planned: fine-tuned DistilBERT. |
+| **Live updater** | Built: Beta-Binomial update of the prior with the reviews so far, plus Monte Carlo simulation of the remaining reviews, with Rotten Tomatoes' rounding. Outputs P(score above X) for each Kalshi threshold. |
+| **Calibration** | Built: isotonic and Platt, fit on dev only and evaluated forward in time. Neither helped out of sample, so the final setup uses none. |
+| **Safety gate** | Built: opens a horizon for trading only if the model beat the market there on dev, with a confidence interval below zero. Closed everywhere for our model. |
+| **Edge + simulated trader** | Built: compares odds to the order book after Kalshi's fees, sizes with 1/4 Kelly inside hard caps, and logs simulated trades at real prices (buy at the ask, sell at the bid, never more than the order book showed). Nothing is sent to Kalshi. |
+| **Dashboard** | Built: Streamlit app showing runs, per-film forecasts against prices, trades and calibration. |
 
 ## Design rules
 
@@ -185,6 +195,41 @@ loss with Kalshi and the task #29 prior on identical contracts and includes
 film-level 90% confidence intervals. It does not evaluate or tune on the KXRT
 test split.
 
+## Review classifier baseline
+
+Run `uv run rt-review-classifier` to train the Fresh/Rotten TF-IDF + logistic
+regression baseline and evaluate its probability calibration on a historical
+Kaggle holdout. Films released before 2016 train the model; films released in
+2016 or later are dev. Training reviews must also be published before 2016, and
+dev reviews on or after 2016; rows that cross the cutoff or lack a review date
+are excluded. A film's reviews always stay together, and the saved artifact is
+fitted only on the training films. The Kaggle historical dev cohort is separate
+from the canonical 2026 Kalshi dev split, which has no labeled reviews in the
+current dataset.
+
+The report includes accuracy, Brier score, log loss, and a reliability table
+for Fresh probabilities. The train-only model is saved to
+`data/models/review_classifier.joblib`; `ReviewClassifier.load()` and
+`predict_label()` provide the interface for labeling incoming RSS review text.
+Use `--movies`, `--reviews`, `--dev-start`, and `--output` to override defaults.
+
+## Replay real review timelines
+
+Run `uv run rt-replay-real-reviews` to replay the dated Kaggle reviews through
+the Beta-Binomial updater. It keeps only films where the deduplicated, dated
+Fresh/Rotten reviews reproduce Kaggle's final review counts and score using
+the verified nearest, half-up rounding rule (#33). The default chronological
+split fits the prior and early-review drift correction on films released
+before 2016, then reports drift and forecast errors on films released in 2016
+or later. Rotten Tomatoes pages are never scraped.
+
+The command writes `drift-metrics.csv` and a plot of raw and drift-corrected
+`P(final score > 50/70/90)` for three holdout films to
+`data/reports/real-reviews/`. Kaggle provides publication dates, not times, so
+reviews on the same date enter the replay together at the end of that UTC day.
+Use `--cutoff`, `--movies`, `--reviews`, `--output`, `--sims`, or `--films`
+to change the split, inputs, output, simulation count, or plotted film slugs.
+
 ## Wikidata film metadata
 
 Fetch one release year at a time (2015–2026) to keep SPARQL requests bounded:
@@ -228,6 +273,20 @@ uv run rt-gate --run-id bt-dev-...                  # raw run, or an --calibrato
 uv run rt-backtest --gate gate-v1-XXXX              # blocked decisions are logged as 'gated'
 ```
 
+## Final test-set evaluation (run once)
+
+The test films are scored once, with a setup frozen on dev. Both choices must be
+stated, and the command is a dry run (checks only, no scoring) unless you add
+`--final`. It refuses if any other run has already logged a prediction on a
+test film, and writes a manifest (versions, git commit, time) before scoring.
+With a gate, the same setup without the gate is replayed in the same run, for
+comparison.
+
+```bash
+uv run rt-test-eval --no-calibrator --gate gate-v1-XXXX           # dry run
+uv run rt-test-eval --no-calibrator --gate gate-v1-XXXX --final   # the one real run
+```
+
 ## Live predictions
 
 One pass decides every open film's markets at the backtest's own decision
@@ -260,20 +319,20 @@ scored once, at the end.
 
 ## Roadmap
 
-| Week | Dates | Focus |
-|---|---|---|
-| 1 | Nov 16 to Nov 22 | Live collector running; Kalshi history; start review scraping |
-| 2 | Nov 23 to Nov 29 | **Go/no-go:** rebuild settlement scores and check them against Kalshi results; title matching; baselines |
-| 3 | Nov 30 to Dec 6 | Live updater + backtest; live simulated trading on the Nov 30 markets |
-| 4 | Dec 7 to Dec 13 | Review classifier; LightGBM prior; calibration |
-| 5 | Dec 14 to Dec 17 | Simulated trader with fees; dashboard; final evaluation and presentation |
+Done by Dec 13: collectors, database, splits, live updater, simulated trader, backtest, calibration, safety gate, dashboard, live prediction job, deploy steps, and the one-time test-set evaluation. Rotten Tomatoes scraping was dropped on Dec 6 because its Terms of Use ban it; critic RSS feeds replaced it.
+
+Next, if the project continues:
+
+- Train a film-level prior on the Kalshi-era films themselves, since the Kaggle-trained one didn't transfer (#36).
+- Feed RSS reviews through the classifier into the live updater (#39), and add DistilBERT (#43) and a Bluesky collector (#50).
+- Run the live job on the server and see whether any edge survives real order-book depth.
 
 ## Team
 
 | Name | Focus |
 |---|---|
-| Skyler | Infra and Kalshi data: repo, database, Kalshi client, live collector, server |
-| Chris | Review data: Kaggle import, Rotten Tomatoes scraper, live RT snapshots, Wikidata |
+| Skyler | Infra, Kalshi data and the trading side: repo, database, Kalshi client and collector, server, splits, live updater, simulated trader, backtest, calibration, gate, dashboard, test evaluation |
+| Chris | Film and review data and models: Kaggle import, Wikidata, title matching, settlement-score check, people and genre features, baselines, review classifier, LightGBM prior |
 
 ## Disclaimer
 

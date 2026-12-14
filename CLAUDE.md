@@ -4,13 +4,13 @@ Context for Claude Code in this repo. Read this before making changes.
 
 ## Project
 
-A 5-week class "Moonshot" project (Nov 16 to Dec 17, 2026) by Skyler and Chris.
+A 5-week class "Moonshot" project (Nov 16 to Dec 13, 2026; the demo video is due Dec 16) by Skyler and Chris.
 
 We predict a film's final Rotten Tomatoes Tomatometer score and compare our odds to Kalshi prediction-market prices (series `KXRT`). Kalshi settles each market on the score the **Monday after wide release at 10:00 AM ET**. The goal is to show, with honest backtests, whether our probabilities beat the market's own odds, then run a simulated trader on live prices.
 
 **Kalshi is a read-only data source.** Kalshi is not available in our state, so we never open an account, place orders, or use API keys. "Trades" are simulated rows in our own database, priced from public Kalshi market data.
 
-**Status:** planning is done (design doc in a shared Google Doc: Overview, Technical, Tech Stack, Week 1 tabs). Code is just starting.
+**Status (Dec 13):** submitted. The pipeline, backtest, calibration, safety gate, dashboard, live job and the one-time test-set evaluation are all on `main`. Result: the prior-only forecast lost to the market on dev and test, and the gate correctly blocked every test trade (see `docs/results.md`). The test set has been used: never run anything on it again. Remaining: demo video (`demo/`, Dec 16), server deploy (#31), reviews in the live forecast (#39).
 
 ## Architecture
 
@@ -73,19 +73,17 @@ We are also using this project to learn data science and engineering for intervi
 - For **plumbing** (API clients, scrapers, SPARQL, scheduler, server setup, dashboard), writing code directly is fine. Keep it readable so we can explain it.
 - When you make a design choice, say why in a sentence or two.
 
-## Current week (Week 1: Nov 16 to 22)
+## Where things stand (Dec 13)
 
-| # | Task | Owner | Priority |
-|---|---|---|---|
-| 1 | Repo setup | Skyler (Chris reviews) | Must |
-| 2 | Database schema v1 | Skyler (Chris reviews) | Must, first |
-| 3 | Kalshi client (read-only) | Skyler | Must |
-| 4 | Kalshi history backfill | Skyler | Can slip |
-| 5 | Live collector v1 | Skyler | Must, most urgent after #2 |
-| 6 | Server setup | Skyler | Can slip |
-| 7 | Kaggle import | Chris | Must |
-| 8 | Rotten Tomatoes scraper prototype (dropped Dec 6: RT terms ban scraping) | Chris | — |
-| 9 | Live Rotten Tomatoes snapshots (dropped Dec 6: replaced by #46 critic RSS) | Chris | — |
-| 10 | Wikidata pull v1 | Chris | Can slip |
+| Area | State |
+|---|---|
+| Data: Kalshi collector and backfill, Wikidata, Kaggle import, critic RSS (#46) | Done; RSS waits on a 24-hour server check |
+| Splits, live updater, simulated trader, backtest, calibration, gate, dashboard, live job | Done, merged |
+| Settlement-score check (#33) | Done: final scores come from Kalshi's `settlement_value`, rounded to nearest |
+| Test-set evaluation (#44) | Done once on Dec 13 (commit `6c330e8`); never rerun |
+| LightGBM prior (#36) | Tried; worse than the prior-only forecast on dev, not adopted |
+| Review classifier (#38) | Baseline in PR #66 |
+| Server deploy (#31) | Steps written (`docs/deploy.md`), not yet done |
+| Demo video | Due Dec 16: a script in `demo/`, 60 to 120 seconds, captions burned in |
 
-Deadline pressure: the collector must be running before the review embargoes lift for the Nov 30 films (likely Nov 24 to 26). The go/no-go check (#33): take each film's final score from Kalshi's `settlement_value`, settle the rounding rule from Kaggle counts, and confirm every market settled YES only when the score was strictly above its threshold.
+Merging: the PR author merges their own PR after the other teammate approves and CI passes.
