@@ -60,15 +60,20 @@ live job calls (`forecast_and_trade`). It decides each market at 7 days,
 3 days and 24 hours before scheduled settlement. The live job (#41) uses the
 same decision points.
 
-**The forecast (so far).** The only model ready is a *prior-only* forecast: a
-base rate learned from train films (average score about 68%) put through our
-Beta-Binomial updater with zero reviews, with the Tomatometer rounded to
-the nearest whole percent as Rotten Tomatoes does (#33). Its logged version,
-`prior-only-v2-n150-sd75-nearest-sims20000-seed0`, names every setting that
-changes the number. **It gives every film the same
-forecast**: it knows the threshold but nothing about the film. A LightGBM
-prior from film features (#36) was tried and not adopted (see Lessons). The
-review classifier (#38) has a baseline but is not wired into the forecast yet.
+**The forecast in the backtest and live job.** The model currently used is a
+*prior-only* forecast: a base rate learned from train films (average score
+about 68%) put through our Beta-Binomial updater with zero reviews, with the
+Tomatometer rounded to the nearest whole percent as Rotten Tomatoes does
+(#33). Its logged version, `prior-only-v2-n150-sd75-nearest-sims20000-seed0`,
+names every setting that changes the number. **It gives every film the same
+forecast**: it knows the threshold but nothing about the film.
+
+We also trained and evaluated a LightGBM prior on historical Kaggle films.
+Because Kaggle ends around 2020 and has no Kalshi films in common, its
+walk-forward scores are only a proxy. The KXRT dev transfer check below did
+not beat either the market or the prior-only forecast. We decided not to
+integrate this candidate into the live or backtest forecasting path. The
+review classifier (#38) remains separate work.
 
 **Calibration.** Isotonic and Platt calibrators fit on dev predictions only,
 frozen as versioned files. Scored three ways: in-sample (fit and scored on the
@@ -193,7 +198,9 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
    the metadata-plus-genre candidate covered 19 of 20 films at each horizon
    and scored worse than the simple prior at every horizon, with the paired
    90% intervals entirely above zero. It was therefore not adopted and never
-   touched the test set.
+   touched the test set. Additionally, this model contained an unresolved
+   genre mismatch, which slipped through testing until after we decided not
+   to proceed with the model.
 6. **The dev result held on test.** Everything above was decided on dev. The
    one test run (section 7) came out the same way: the market far ahead, the
    ungated trader losing about a third of its spend, the gate making no
@@ -201,12 +208,27 @@ markets on 7 live films. No decision point was due yet, and 10 were marked
 
 ## 6. What it would take to beat the market
 
-- **Film-level signal before reviews** (#36): a prior on director and cast
-  history, genre, distributor and release timing, so forecasts differ by
-  film. It has to beat the market at 7 days, where the market is weakest
-  (0.131). Our first try, trained on Kaggle data, did not transfer to 2026
-  films (Lessons, point 5); training on the Kalshi-era films themselves is
-  the next thing to try.
+- **Film-level signal before reviews:** The Kaggle-trained LightGBM candidate
+  did not transfer to KXRT dev, so we are not adopting it. The comparison below
+  uses the same priced and linked contracts for all three forecasts, with
+  LightGBM's Fresh-rate prediction and the prior-only model's train-only
+  strength and review-count assumptions. No KXRT test outcomes enter model
+  training, this comparison, or the decision not to adopt the candidate.
+
+  | Hours before settlement | Markets (films) | LightGBM Brier | Market Brier | #29 prior Brier | LightGBM − market Brier (90% CI) | LightGBM − #29 Brier (90% CI) |
+  |---:|---:|---:|---:|---:|---:|---:|
+  | 168 | 213 (19/20) | 0.278 | 0.136 | 0.235 | +0.142 [+0.076, +0.203] | +0.042 [+0.007, +0.078] |
+  | 72 | 274 (19/20) | 0.295 | 0.028 | 0.257 | +0.266 [+0.216, +0.316] | +0.038 [+0.003, +0.073] |
+  | 24 | 287 (19/20) | 0.305 | 0.014 | 0.269 | +0.291 [+0.245, +0.337] | +0.036 [+0.002, +0.071] |
+
+  Lower Brier is better; positive differences mean LightGBM is worse. Its
+  log loss was 0.780 / 0.841 / 0.864 at 168 / 72 / 24 hours, versus 0.407 /
+  0.096 / 0.051 for the market and 0.665 / 0.726 / 0.756 for the #29 prior.
+  At each horizon 74 / 13 / 0 markets had no price and 16 markets had no
+  linked film, respectively. Only 19 of 20 dev films were represented. These
+  are small-sample dev results, not a held-out test result; the positive
+  film-level intervals indicate worse Brier scores than both comparators on
+  this cohort.
 - **Reviews as they arrive** (#38, #46): classify RSS reviews and update the
   Beta-Binomial as they come in. With only two usable feeds, this sees a
   small sample of what Rotten Tomatoes counts, so the drift correction matters.

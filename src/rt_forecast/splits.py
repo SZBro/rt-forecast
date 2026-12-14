@@ -33,8 +33,10 @@ import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
-from rt_forecast.db.db import get_connection, load_settings
+from rt_forecast.db.db import get_connection, load_settings, to_utc_iso
 
 DEV_START = "2026-08-18T00:00:00Z"
 TEST_START = "2026-10-13T00:00:00Z"
@@ -106,8 +108,8 @@ def events_in(conn: sqlite3.Connection, split: str) -> list[str]:
 class Fold:
     """One walk-forward round: learn from `train`, check on `validate`."""
 
-    train: list[str]  # every film that settled before validate_from
-    validate: list[str]  # the films in this round's block
+    train: list[str]  # event tickers or stringified film IDs before validate_from
+    validate: list[str]  # event tickers or stringified film IDs in this round's block
     validate_from: str  # first settlement date in the block
     validate_to: str  # last settlement date in the block
 
@@ -137,12 +139,76 @@ def walk_forward_folds(
     Average a model's scores across rounds to compare models; the spread
     between rounds shows how much results vary from season to season.
     """
+    dates = {e: d for e, d in film_dates(conn).items() if split_of(d) in ("train", "dev")}
+    return _walk_forward_from_dates(dates, n_folds, min_train)
+
+
+def kaggle_settlement_at(release_date: str) -> str:
+    """Settlement proxy for Kaggle films: Monday 10:00 ET after the release date.
+
+    Kaggle has no wide-release date, so its original release date is the best
+    available proxy. A Monday release settles the following Monday.
+    """
+    try:
+        released = date.fromisoformat(release_date)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"expected a YYYY-MM-DD release date, got {release_date!r}") from exc
+    if released.isoformat() != release_date:
+        raise ValueError(f"expected a YYYY-MM-DD release date, got {release_date!r}")
+
+    days_until_monday = (-released.weekday()) % 7 or 7
+    monday = released + timedelta(days=days_until_monday)
+    local_settlement = datetime.combine(monday, time(10), tzinfo=ZoneInfo("America/New_York"))
+    return to_utc_iso(local_settlement.astimezone(UTC))
+
+
+def kaggle_film_dates(conn: sqlite3.Connection) -> dict[str, str]:
+    """Kaggle film IDs and their proxy settlement dates, when a label exists by then.
+
+    Reviews have date-only publication timestamps, so reviews on settlement day
+    are excluded rather than assuming they were known before 10:00 ET.
+    """
+    weekday = "CAST(strftime('%w', f.release_date) AS INTEGER)"
+    days_until_monday = f"CASE WHEN {weekday} = 1 THEN 7 ELSE (8 - {weekday}) % 7 END"
+    settlement_date = f"date(f.release_date, printf('+%d days', {days_until_monday}))"
+    rows = conn.execute(
+        f"""
+        SELECT f.film_id, f.release_date
+        FROM films AS f
+        WHERE f.kaggle_id IS NOT NULL
+          AND f.release_date IS NOT NULL
+          AND EXISTS (
+              SELECT 1
+              FROM reviews AS r
+              WHERE r.film_id = f.film_id
+                AND r.source = 'kaggle'
+                AND r.rt_label IN ('fresh', 'rotten')
+                AND r.published_date < {settlement_date}
+          )
+        ORDER BY f.release_date, f.film_id
+        """
+    ).fetchall()
+    return {str(film_id): kaggle_settlement_at(released) for film_id, released in rows}
+
+
+def walk_forward_kaggle_folds(
+    conn: sqlite3.Connection, n_folds: int = 4, min_train: int = 1000
+) -> list[Fold]:
+    """Chronological Kaggle folds using the original-release settlement proxy.
+
+    Fold IDs are stringified ``film_id`` values. The test/live KXRT split
+    remains untouched; this separate cohort exists because Kaggle rows are
+    historical training examples, not KXRT events.
+    """
+    return _walk_forward_from_dates(kaggle_film_dates(conn), n_folds, min_train)
+
+
+def _walk_forward_from_dates(dates: dict[str, str], n_folds: int, min_train: int) -> list[Fold]:
     if n_folds < 1 or min_train < 1:
         raise ValueError("n_folds and min_train must be at least 1")
-    dates = {e: d for e, d in film_dates(conn).items() if split_of(d) in ("train", "dev")}
     by_date: dict[str, list[str]] = {}
-    for event, date in dates.items():
-        by_date.setdefault(date, []).append(event)
+    for event, settle_date in dates.items():
+        by_date.setdefault(settle_date, []).append(event)
     days = sorted(by_date)
 
     # The first day whose earlier films reach min_train starts the first block.
@@ -155,7 +221,7 @@ def walk_forward_folds(
     if first is None or len(days) - first < n_folds:
         raise ValueError(
             f"not enough films for {n_folds} folds after {min_train} training films "
-            f"({len(dates)} train + dev films on {len(days)} dates)"
+            f"({len(dates)} films on {len(days)} dates)"
         )
 
     folds = []

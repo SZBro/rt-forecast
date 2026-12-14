@@ -70,6 +70,31 @@ def test_matching_uses_title_and_nearby_year_and_updates_all_market_rows(tmp_pat
         assert linked_ids == {expected_id}
 
 
+def test_manual_title_alias_matches_mandalorian_and_grogu(tmp_path):
+    db_path = init_db(tmp_path / "rt.db")
+    with closing(get_connection(db_path)) as conn:
+        expected_id = insert_film(conn, "The Mandalorian and Grogu", 2026)
+        insert_event(
+            conn,
+            "KXRT-STA",
+            "Star Wars: The Mandalorian and Grogu",
+            "2026-05-22",
+        )
+
+        result = match_kalshi_films(conn)
+
+        assert [(match.film_id, match.film_title) for match in result.matched] == [
+            (expected_id, "The Mandalorian and Grogu")
+        ]
+        assert result.unmatched == []
+        assert (
+            conn.execute("SELECT film_id FROM markets WHERE event_ticker = 'KXRT-STA'").fetchone()[
+                "film_id"
+            ]
+            == expected_id
+        )
+
+
 def test_matching_rejects_old_same_title_and_preserves_sequel_number(tmp_path):
     db_path = init_db(tmp_path / "rt.db")
     with closing(get_connection(db_path)) as conn:

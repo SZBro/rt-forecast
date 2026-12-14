@@ -1,4 +1,4 @@
-"""Score simple director and genre priors on dev markets against Kalshi and task #29."""
+"""Score simple director, writer, and genre priors on dev markets against Kalshi and task #29."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ from rt_forecast.evaluation import (
     log_loss,
 )
 from rt_forecast.features.genres import genre_average
-from rt_forecast.features.people import director_average
+from rt_forecast.features.people import director_average, writer_track_record
 from rt_forecast.models.base_rate_prior import base_rate_prior
 from rt_forecast.models.market_baseline import HORIZONS_HOURS, market_forecasts
 from rt_forecast.models.updater import DEFAULT_SIMS, Prior, ReviewCounts, prob_above
 from rt_forecast.splits import events_in
 
-Feature = Literal["director", "genre"]
-FEATURES: tuple[Feature, ...] = ("director", "genre")
+Feature = Literal["director", "writer", "genre"]
+FEATURES: tuple[Feature, ...] = ("director", "writer", "genre")
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,6 @@ def feature_forecasts(
         )
     }
 
-    feature_fn = director_average if feature == "director" else genre_average
     means: dict[tuple[int, str], float | None] = {}
     prior_cache: dict[str, Prior] = {}
     forecast_cache: dict[tuple[int, str, float], tuple[float, float]] = {}
@@ -91,7 +90,12 @@ def feature_forecasts(
             continue
         key = (film_id, f.as_of)
         if key not in means:
-            means[key] = feature_fn(conn, film_id, f.as_of)
+            if feature == "director":
+                means[key] = director_average(conn, film_id, f.as_of)
+            elif feature == "writer":
+                means[key] = writer_track_record(conn, film_id, f.as_of).average_score
+            else:
+                means[key] = genre_average(conn, film_id, f.as_of)
         mean_score = means[key]
         if mean_score is None:
             skipped_events.add(f.event)
@@ -159,14 +163,16 @@ def compare(forecasts: list[Forecast]) -> Comparison:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Score director and genre priors against Kalshi and the task #29 prior."
+        description=(
+            "Score director, writer, and genre priors against Kalshi and the task #29 prior."
+        )
     )
     parser.parse_args()
 
     load_settings()
     with closing(get_connection()) as conn:
         events = events_in(conn, "dev")
-        print(f"Director/genre prior baselines on dev: {len(events)} films")
+        print(f"Director/writer/genre prior baselines on dev: {len(events)} films")
         print(
             "Each feature mean sets the updater prior's p; strength and review-count "
             "assumptions match the task #29 prior."
@@ -176,7 +182,7 @@ def main() -> None:
             "priced markets; lower is better."
         )
         print(
-            "hours feature markets films  Brier(feature/market/#29)  "
+            "hours feature markets films/total  Brier(feature/market/#29)  "
             "logloss(feature/market/#29)  Brier diff vs market [90% CI]  "
             "Brier diff vs #29 [90% CI]"
         )
@@ -185,7 +191,7 @@ def main() -> None:
                 forecasts, n_missing, skipped = feature_forecasts(conn, feature, hours)
                 if not forecasts:
                     print(
-                        f"{hours:5d} {feature:8s} no scoreable markets "
+                        f"{hours:5d} {feature:8s} 0/{len(events)} films with no scoreable markets "
                         f"({n_missing} unpriced; {len(skipped)} films without an eligible "
                         f"{feature} average)"
                     )
@@ -196,7 +202,8 @@ def main() -> None:
                 m_lo, m_hi = result.brier_diff_market_ci
                 p_lo, p_hi = result.brier_diff_prior_ci
                 print(
-                    f"{hours:5d} {feature:8s} {result.n_markets:7d} {result.n_films:5d}  "
+                    f"{hours:5d} {feature:8s} {result.n_markets:7d} "
+                    f"{result.n_films:3d}/{len(events):<3d}  "
                     f"{result.feature_brier:.3f}/{result.market_brier:.3f}/"
                     f"{result.prior_brier:.3f}  "
                     f"{result.feature_log_loss:.3f}/{result.market_log_loss:.3f}/"

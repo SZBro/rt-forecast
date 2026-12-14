@@ -1,4 +1,4 @@
-"""Tests for director and genre prior forecasts on the same dev markets as Kalshi."""
+"""Tests for director, writer, and genre prior forecasts on dev markets."""
 
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -25,7 +25,7 @@ def conn(tmp_path):
         people = [
             conn.execute(
                 "INSERT INTO people (name, created_at) VALUES (?, ?)",
-                (f"Director {i}", NOW),
+                (f"Person {i}", NOW),
             ).lastrowid
             for i in range(3)
         ]
@@ -41,11 +41,13 @@ def conn(tmp_path):
         for i, (title, release, settles, score, person_id, genre) in enumerate(train_films):
             film_id = add_film(conn, title, release)
             add_credit(conn, film_id, person_id)
+            add_credit(conn, film_id, people[2], "writer")
             add_genre(conn, film_id, genre)
             add_market(conn, f"KXRT-TR{i}", film_id, settles, score, [50])
 
         late_film = add_film(conn, "Late settlement", "2026-01-15")
         add_credit(conn, late_film, people[0])
+        add_credit(conn, late_film, people[2], "writer")
         add_genre(conn, late_film, "Drama")
         add_market(
             conn,
@@ -59,6 +61,7 @@ def conn(tmp_path):
 
         target = add_film(conn, "Target", "2026-07-01")
         add_credit(conn, target, people[0])
+        add_credit(conn, target, people[2], "writer")
         add_genre(conn, target, "Comedy")
         add_market(conn, "KXRT-DEV", target, SETTLES, 60, [40, 70])
         add_market(conn, "KXRT-MISSING", None, SETTLES, 60, [60])
@@ -72,10 +75,10 @@ def add_film(conn, title, release_date):
     ).lastrowid
 
 
-def add_credit(conn, film_id, person_id):
+def add_credit(conn, film_id, person_id, role="director"):
     conn.execute(
-        "INSERT INTO film_people (film_id, person_id, role) VALUES (?, ?, 'director')",
-        (film_id, person_id),
+        "INSERT INTO film_people (film_id, person_id, role) VALUES (?, ?, ?)",
+        (film_id, person_id, role),
     )
 
 
@@ -132,7 +135,7 @@ def add_market(
         )
 
 
-@pytest.mark.parametrize("feature", ["director", "genre"])
+@pytest.mark.parametrize("feature", ["director", "writer", "genre"])
 def test_feature_baselines_only_score_markets_with_an_eligible_average(conn, feature):
     forecasts, missing, skipped = feature_forecasts(conn, feature, 24, n_sims=2_000, seed=3)
     market, market_missing = market_forecasts(conn, events_in(conn, "dev"), 24)

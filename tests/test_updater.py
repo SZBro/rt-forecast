@@ -34,7 +34,7 @@ def counts(fresh, rotten, as_of=T1):
     "fresh, total, floor, nearest",
     [
         (29, 100, 29, 29),  # 0.29 * 100 is 28.999... in floats
-        (159, 200, 79, 80),  # 79.5: the rules differ
+        (159, 200, 79, 80),  # Half-step score; floor and nearest differ
         (157, 200, 78, 79),  # 78.5
         (199, 200, 99, 99),  # 99.5: only unanimous films show 100
         (245, 246, 99, 99),  # Paddington 2
@@ -102,8 +102,8 @@ def test_n_reached_gives_certain_answer():
 def test_probability_helpers_default_to_nearest():
     pr = prior(n_final=200)
     observed = counts(159, 41)
-    thresholds = [79, 79.5]
-    expected = {79.0: 1.0, 79.5: 1.0}
+    thresholds = [79, 80]
+    expected = {79.0: 1.0, 80.0: 0.0}
 
     assert prob_above(pr, observed, thresholds, T1) == expected
     assert exact_prob_above(pr, observed, thresholds, T1) == pytest.approx(expected)
@@ -130,12 +130,8 @@ def test_symmetric_case_is_a_coin_flip():
     # Fresh, which is exactly as likely as fewer than half.
     pr = prior(p=0.5, strength=10, n_final=301)
     c = counts(50, 50)
-    assert exact_prob_above(pr, c, [49], T1, rounding="floor")[49] == pytest.approx(
-        0.5, abs=1e-9
-    )
-    assert prob_above(pr, c, [49], T1, rounding="floor")[49] == pytest.approx(
-        0.5, abs=0.015
-    )
+    assert exact_prob_above(pr, c, [49], T1, rounding="floor")[49] == pytest.approx(0.5, abs=1e-9)
+    assert prob_above(pr, c, [49], T1, rounding="floor")[49] == pytest.approx(0.5, abs=0.015)
 
 
 @pytest.mark.parametrize(

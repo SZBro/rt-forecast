@@ -48,7 +48,7 @@ Data sources ──► Collectors + database ──► Models ──► Edge vs.
 ## Design rules
 
 - **No look-ahead:** every feature and model function takes an `as_of` time and only uses data from before it.
-- **People track records:** director and writer features average settled Kalshi scores per prior film and report the eligible film count. They exclude the predicted film and any later release; a settlement is used only when it was available by `as_of`.
+- **People track records:** director and writer features average one score per eligible prior film and report the film count. Settled Kalshi scores take precedence; for pre-2021 films without an available Kalshi score, the feature can use the Fresh fraction of Kaggle reviews published before `as_of`. The target and later releases are excluded; when either release date is missing, only a strictly earlier release year establishes order.
 - **Same code for backtest and live:** the backtest replays history through the exact functions the live system runs.
 - **Raw first:** every fetched response is saved before parsing, so data can be re-processed without fetching again.
 - **Log everything:** every prediction is stored with its model version, time, probability and market price.
@@ -120,21 +120,80 @@ After importing film metadata, run `uv run rt-match-kalshi-films` to link each
 KXRT event's markets to a `films` row. Matching normalizes punctuation,
 diacritics, ampersands, parenthesized title years, and equivalent sequel
 numbering, then requires an exact normalized title and a release year within
-one year. It reports the matched count and lists unresolved titles; ambiguous
-or differently numbered sequels are left unlinked for manual review.
+one year. A small normalized-title alias table handles known differences such
+as `Star Wars: The Mandalorian and Grogu` versus Wikidata's
+`The Mandalorian and Grogu`. It reports the matched count and lists unresolved
+titles; ambiguous or differently numbered sequels are left unlinked for manual
+review.
 
-## Director and genre baselines
+## Director, writer, and genre baselines
 
 After matching KXRT films to Wikidata, run `uv run rt-director-genre-baseline`
-to score director-average and genre-average priors on dev markets at 7 days,
+to score director-, writer-, and genre-average priors on dev markets at 7 days,
 3 days, and 24 hours before settlement. Each average uses only earlier films
-whose Kalshi settlement was posted by that market's `as_of`. The average sets
-the prior's Fresh probability; its strength and review-count assumptions match
-the prior-only forecast from task #29. The report compares Brier score and log
-loss with both Kalshi's price and that prior-only forecast on the same priced
+whose Kalshi settlement was posted by that market's `as_of`. For pre-2021
+films without a usable Kalshi score, the feature can use the Fresh fraction of
+Kaggle reviews published before `as_of`. Kaggle scores are counted once per
+film, only when its release year is before 2021; exact Kalshi scores take
+precedence when both sources cover a film. Release dates are compared exactly
+when both are available; if either is missing, a strictly earlier release year
+is required and same-year order is left unknown. The average sets the prior's
+Fresh probability; its strength and review-count assumptions match the
+prior-only forecast from task #29. The report compares Brier score and log loss
+with both Kalshi's price and that prior-only forecast on the same priced
 markets, with paired film-level confidence intervals for Brier-score
-differences. Films without a linked record or eligible point-in-time history
-are reported as skipped, not assigned a fallback average.
+differences. The report shows scoreable films against the full dev cohort.
+Films without a linked record or eligible point-in-time history are reported
+as skipped, not assigned a fallback average.
+
+## LightGBM prior model
+
+Run the chronological Kaggle evaluation after importing the dataset:
+
+```bash
+uv run rt-prior-model --folds 4 --min-train 1000
+```
+
+The model predicts the Fresh fraction `p` and review count `N` at settlement.
+Targets use Kaggle reviews published before a settlement proxy derived from the
+stored original release date; reviews published on the proxy settlement day are
+excluded because Kaggle provides dates but not publication times. Kaggle does
+not include wide-release dates, so this is a historical proxy rather than an
+exact replay of Kalshi settlement timing.
+
+The walk-forward folds are created in `splits.py` over Kaggle films, leaving the
+KXRT test/live splits unchanged. Training features include release timing,
+runtime, rating, distributor, genre indicators, and point-in-time prior-film
+Fresh-rate/count histories by genre, director, and writer. The person histories
+use linked `film_people` credits and therefore have limited coverage. The
+global, genre, director, and writer historical priors are scored beside
+LightGBM on the same eligible validation films. Since Kaggle films have no
+Kalshi prices, these scores are not directly comparable to #35's market
+Brier/log-loss results.
+
+The report also compares metadata-only, metadata-plus-genre,
+metadata-plus-people, and full-feature LightGBM variants on the same fold films
+with identical weights and model settings. It prints per-fold errors and the
+variants' mean error difference from the full model. This is a controlled
+feature-family ablation, not hyperparameter tuning. The report also prints
+weighted p errors, N errors, and fold-averaged full-model LightGBM gain
+importance. Gain ranks features used by the fitted trees; it is not causal
+evidence.
+
+To check transfer to KXRT without using its held-out test split, run:
+
+```bash
+uv run rt-prior-model --transfer-dev
+```
+
+This fits the selected metadata-plus-genre Fresh-rate model on all usable
+Kaggle examples and evaluates it only on priced KXRT dev markets. The predicted
+Fresh rate uses the task #29 train-only Beta strength and review-count
+assumptions, with zero observed reviews, so the comparison isolates `p`;
+LightGBM's `N` prediction is not used. The report compares Brier score and log
+loss with Kalshi and the task #29 prior on identical contracts and includes
+film-level 90% confidence intervals. It does not evaluate or tune on the KXRT
+test split.
 
 ## Review classifier baseline
 

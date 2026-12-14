@@ -83,10 +83,13 @@ def test_init_db_preserves_both_release_date_columns_when_both_exist(tmp_path):
     init_db(path)
     with closing(get_connection(path)) as conn:
         conn.execute("ALTER TABLE films ADD COLUMN original_release_date TEXT")
-        conn.execute(
+        conn.executemany(
             "INSERT INTO films (title, release_date, original_release_date, created_at) "
             "VALUES (?, ?, ?, ?)",
-            ("Test Film", "2020-05-02", "2020-05-01", "2026-11-24T15:00:00Z"),
+            [
+                ("Existing date wins", "2020-05-02", "2020-05-01", "2026-11-24T15:00:00Z"),
+                ("Fill missing date", None, "2020-06-01", "2026-11-24T15:00:00Z"),
+            ],
         )
         conn.commit()
 
@@ -94,10 +97,16 @@ def test_init_db_preserves_both_release_date_columns_when_both_exist(tmp_path):
     with closing(get_connection(path)) as conn:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(films)")}
         film = conn.execute(
-            "SELECT release_date, original_release_date, wide_release_date FROM films"
+            "SELECT release_date, original_release_date, wide_release_date "
+            "FROM films WHERE title = 'Existing date wins'"
+        ).fetchone()
+        filled = conn.execute(
+            "SELECT release_date, original_release_date "
+            "FROM films WHERE title = 'Fill missing date'"
         ).fetchone()
         assert {"release_date", "original_release_date", "wide_release_date"} <= columns
         assert tuple(film) == ("2020-05-02", "2020-05-01", None)
+        assert tuple(filled) == ("2020-06-01", "2020-06-01")
 
 
 def test_bad_timestamp_format_is_rejected(conn):
