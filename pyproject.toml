@@ -66,6 +66,9 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [dependency-groups]
+demo = [
+    "playwright>=1.66.0",
+]
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.5",

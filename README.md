@@ -317,6 +317,18 @@ It opens the database read-only and shows times in Pacific. Test-split films
 and runs stay hidden unless you pass `--show-test`, because the test set is
 scored once, at the end.
 
+## Demo video
+
+[demo/rt-forecast-demo.mp4](demo/rt-forecast-demo.mp4) is a 93-second captioned tour, made entirely by
+[demo/make_video.py](demo/make_video.py). It drives the real dashboard with Playwright, draws the other
+scenes from [demo/cards.html](demo/cards.html), and reads every number from the database. ffmpeg burns in
+the captions, and ffprobe checks that the length is between 60 and 120 seconds.
+
+```bash
+uv run --group demo python demo/make_video.py                  # needs Chrome, ffmpeg and the project database
+uv run --group demo python demo/make_video.py --stills shots   # a few pictures per scene, to check changes
+```
+
 ## Roadmap
 
 Done by Dec 13: collectors, database, splits, live updater, simulated trader, backtest, calibration, safety gate, dashboard, live prediction job, deploy steps, and the one-time test-set evaluation. Rotten Tomatoes scraping was dropped on Dec 6 because its Terms of Use ban it; critic RSS feeds replaced it.

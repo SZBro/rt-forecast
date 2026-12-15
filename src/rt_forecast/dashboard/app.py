@@ -428,7 +428,7 @@ A **backtest** replays past dev films through the exact code a live run would us
         summary = query("backtest_summary", run_id, True)
         info = runs.set_index("run_id").loc[run_id]
         st.subheader(f"{info['calibration']} · {info['films']} {info['splits']} films")
-        c = st.columns(4)
+        c = st.columns([1, 1, 1, 1.5])  # the last one holds two numbers
         c[0].metric("Simulated trades", summary["trades"], help="filled or partial")
         r = summary["return_on_spent"]
         c[1].metric(

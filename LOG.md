@@ -15,6 +15,13 @@ Entry format:
 
 ---
 
+## 2026-12-15: Demo video (task #45)
+- **What:** `demo/make_video.py` makes the 93-second captioned demo video (`demo/rt-forecast-demo.mp4`, 1920x1080) from start to finish. Drawn scenes come from `demo/cards.html`; the rest is the real Streamlit dashboard, driven by Playwright in Chrome. It follows *How to Rob a Bank* above 50 (Kalshi falls from 72% to 1%, our forecast stays at 76%, the film scores 35), then the ungated and gated test runs, then the final test result. Dashboard fixes found on the way: a gated run's label now ends in "+ safety gate" (it had the same name as its ungated twin), and "Brier ours vs market" is no longer cut off on a laptop-width screen.
+- **Why:** The assignment asks for a 60 to 120 second captioned video made by a script in `demo/`, due Dec 16. Each frame is set up and then photographed, not recorded live, so there are no loading spinners and the length is exact; the script checks it with ffprobe and fails outside the limits. Numbers are read from the database, so the video can't disagree with `docs/results.md`. It shows the stored results of the one-time test run (#44) and scores nothing again. It records from a temporary copy holding only the two test-set runs; the real database is only read.
+- **New dependency:** `playwright`, in a separate `demo` group, so the server install is unchanged. ffmpeg, ffprobe and Chrome must be installed.
+- **Files:** `demo/make_video.py`, `demo/cards.html`, `demo/rt-forecast-demo.mp4`, `src/rt_forecast/dashboard/queries.py`, `src/rt_forecast/dashboard/app.py`, `tests/test_dashboard.py`, `pyproject.toml`, `uv.lock`, `README.md`.
+- **Where:** `claude/demo-video` (task #45). By: Claude, requested by Skyler.
+
 ## 2026-12-13: Document LightGBM dev comparison and non-adoption
 - **What:** Added the Kaggle-trained LightGBM transfer results to `docs/results.md`, with a dev-only table comparing Brier scores and film-level 90% intervals against Kalshi and the task #29 prior at 7d, 3d, and 24h. Clarified that the prior-only model remains the backtest/live forecast and that the evaluated LightGBM candidate will not be integrated.
 - **Why:** Preserve the training/evaluation work and its negative transfer result for review without promoting an unproven candidate. No KXRT test outcomes were used in model training, the dev comparison, or the adoption decision.

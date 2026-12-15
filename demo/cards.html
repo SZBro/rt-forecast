@@ -1,0 +1,167 @@
+<!doctype html>
+<!-- The drawn scenes of the demo video. make_video.py sets window.DATA (numbers read from
+     the database), then calls show(name) once and at(t) for every frame, t in seconds.
+     Nothing here runs on a clock, so every render gives the same frames. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>rt-forecast demo cards</title>
+<style>
+  :root { --bg:#0e1117; --panel:#1a1f2a; --line:#343c4b; --text:#f2f4f8; --dim:#a5afc0;
+          --market:#4d9bf0; --ours:#f47230; --good:#3fbf63; --bad:#ff6b6f; }
+  * { box-sizing:border-box; margin:0 }
+  html,body { width:1280px; height:624px; overflow:hidden; background:var(--bg); color:var(--text);
+              font-family:"Segoe UI",system-ui,sans-serif }
+  h1,h2,.num { font-family:Bahnschrift,"Segoe UI",sans-serif; font-stretch:75%; font-weight:700;
+               line-height:1.02; letter-spacing:-.005em }
+  section { position:absolute; inset:0; padding:52px 72px; display:none }
+  section.on { display:block }
+  .dim { color:var(--dim) } .market { color:var(--market) } .ours { color:var(--ours) }
+  .good { color:var(--good) } .bad { color:var(--bad) }
+  h2 { font-size:46px }
+
+  #title h1 { font-size:104px; width:1060px; margin-top:64px }
+  #title p { font-size:27px; margin-top:34px }
+
+  .ticket { display:flex; width:1136px; height:318px; margin-top:36px; background:var(--panel); border-radius:14px }
+  .ticket > div { padding:38px 44px }
+  .ticket .main { flex:1 } .ticket .main .num { font-size:76px; margin-top:12px }
+  .ticket .main p { font-size:25px }
+  .ticket .stub { width:370px; border-left:5px dotted var(--bg) }
+  .stub .num { font-size:128px; margin:4px 0 }
+  .stub p { font-size:24px }
+  #question .foot { font-size:27px; margin-top:32px }
+
+  .steps { display:grid; grid-template-columns:repeat(4,1fr); gap:56px; margin-top:54px }
+  .step { position:relative; background:var(--panel); border-radius:12px; padding:28px 24px; height:240px }
+  .step .num { font-size:38px } .step p { font-size:22px; line-height:1.4; margin-top:16px }
+  .step:not(:last-child)::after { content:""; position:absolute; right:-42px; top:107px; width:26px; height:26px;
+      border-top:5px solid var(--dim); border-right:5px solid var(--dim); transform:rotate(45deg) scale(.7) }
+  #pipeline .foot { font-size:27px; margin-top:42px }
+
+  #chart { padding-top:36px }
+  #chart svg { position:absolute; left:0; top:104px }
+  svg text { font-family:"Segoe UI",sans-serif; font-size:21px; fill:var(--dim) }
+  svg .tag { font-family:Bahnschrift,sans-serif; font-stretch:75%; font-weight:700; font-size:31px }
+
+  .versus { display:grid; grid-template-columns:1fr 1fr; gap:40px; margin-top:38px }
+  .versus > div { background:var(--panel); border-radius:14px; padding:34px 34px; height:310px }
+  .versus h3 { font-size:25px; font-weight:600; white-space:nowrap }
+  .row { display:flex; justify-content:space-between; align-items:baseline; margin-top:30px }
+  .row span:first-child { font-size:25px; white-space:nowrap } .row .num { font-size:70px; white-space:nowrap }
+
+  #close h1 { font-size:80px; width:1110px; margin-top:50px }
+  #close .repo { font-family:Consolas,monospace; font-size:31px; margin-top:46px }
+  #close .who { font-size:27px; margin-top:20px }
+</style>
+
+<section id="title">
+  <h1 data-in="0">Can we beat a prediction market at guessing movie scores?</h1>
+  <p class="dim" data-in="1.2">rt-forecast, by Skyler and Chris</p>
+</section>
+
+<section id="question">
+  <h2 data-in="0">A Kalshi market is a yes-or-no question with a price</h2>
+  <div class="ticket" data-in="0.8">
+    <div class="main"><p class="dim">Will the Rotten Tomatoes score of</p>
+      <div class="num" data-text="film"></div>
+      <p class="dim" style="margin-top:20px">be above</p><div class="num" data-text="threshold"></div></div>
+    <div class="stub" data-in="2.4"><p class="dim">Price of a YES</p>
+      <div class="num market" data-text="price"></div>
+      <p>so traders say <b data-text="pct"></b></p></div>
+  </div>
+  <p class="foot dim" data-in="5">We only read public prices. Every trade in this project is simulated.</p>
+</section>
+
+<section id="pipeline">
+  <h2 data-in="0">What we built in five weeks</h2>
+  <div class="steps">
+    <div class="step" data-in="0.6"><div class="num">Collect</div><p class="dim">Kalshi prices, film data and critic reviews, saved with timestamps</p></div>
+    <div class="step" data-in="1.6"><div class="num">Forecast</div><p class="dim">The chance a film's score lands above each threshold</p></div>
+    <div class="step" data-in="2.6"><div class="num">Check</div><p class="dim">A safety gate asks: has this forecast ever beaten the market?</p></div>
+    <div class="step" data-in="3.6"><div class="num">Trade</div><p class="dim">Simulated only, with real prices, fees and limits</p></div>
+  </div>
+  <p class="foot" data-in="5"><b data-text="snapshots"></b> price snapshots, <b data-text="markets"></b> markets, <b data-text="films"></b> films</p>
+</section>
+
+<section id="chart">
+  <h2><span data-text="film"></span>: above <span data-text="threshold_n"></span>?</h2>
+  <svg width="1280" height="520" viewBox="0 0 1280 520"></svg>
+</section>
+
+<section id="result">
+  <h2 data-in="0">One final test, on <span data-text="n_films"></span> films we never tuned on</h2>
+  <div class="versus">
+    <div data-in="0.8"><h3>Forecast error <span class="dim">(Brier score, lower is better)</span></h3>
+      <div class="row"><span>Kalshi</span><span class="num market" data-text="brier_market"></span></div>
+      <div class="row"><span>Us</span><span class="num ours" data-text="brier_ours"></span></div></div>
+    <div data-in="4"><h3>Simulated profit and loss</h3>
+      <div class="row"><span>Without the gate</span><span class="num bad" data-text="pnl_open"></span></div>
+      <div class="row"><span>With the gate</span><span class="num good" data-text="pnl_gated"></span></div></div>
+  </div>
+</section>
+
+<section id="close">
+  <h1 data-in="0">We didn't beat the market, but our system knew not to bet.</h1>
+  <p class="repo market" data-in="1.4">github.com/SZBro/rt-forecast</p>
+  <p class="who dim" data-in="1.4">Skyler and Chris, TCSS 490 Moonshot</p>
+</section>
+
+<script>
+const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+let scene = null, draw = null;
+
+function show(name) {
+  document.querySelectorAll("[data-text]").forEach(e => e.textContent = DATA[e.dataset.text]);
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === name));
+  scene = document.getElementById(name);
+  draw = name === "chart" ? buildChart(scene.querySelector("svg")) : null;
+}
+function at(t) {
+  scene.querySelectorAll("[data-in]").forEach(e => {
+    const p = ease((t - e.dataset.in) / 0.6);
+    e.style.opacity = p;
+    e.style.transform = `translateY(${(1 - p) * 14}px)`;
+  });
+  if (draw) draw(t);
+}
+
+// Kalshi's price draws itself left to right; our forecast is a flat line with a dot at each
+// moment we actually forecast. Both come straight from the database.
+function buildChart(svg) {
+  const { prices, ours, t0, t1, settle_label } = DATA.chart;
+  const L = 110, R = 1010, T = 20, B = 440;
+  const x = s => L + (s - t0) / (t1 - t0) * (R - L), y = p => B - p * (B - T);
+  const el = (tag, attrs, text) => {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return svg.appendChild(e);
+  };
+  svg.replaceChildren();
+  for (const p of [0, .25, .5, .75, 1]) {
+    el("line", { x1: L, x2: R, y1: y(p), y2: y(p), stroke: "#343c4b" });
+    el("text", { x: L - 14, y: y(p) + 7, "text-anchor": "end" }, Math.round(p * 100) + "%");
+  }
+  for (const [s, label] of DATA.chart.ticks) el("text", { x: x(s), y: B + 34, "text-anchor": "middle" }, label);
+  const line = color => el("polyline", { fill: "none", stroke: color, "stroke-width": 5, "stroke-linejoin": "round" });
+  const mk = line("#4d9bf0"), us = line("#f47230");
+  const dots = ours.map(([s, p]) => [s, el("circle", { cx: x(s), cy: y(p), r: 10, fill: "#f47230", stroke: "#0e1117", "stroke-width": 3 })]);
+  const tagUs = el("text", { class: "tag", style: "fill:#f47230" }), tagMk = el("text", { class: "tag", style: "fill:#4d9bf0" });
+  const end = el("text", { class: "tag", x: R + 24, y: y(.42), style: "fill:#f2f4f8" }, "Final score: " + DATA.score);
+  const end2 = el("text", { x: R + 24, y: y(.42) + 32 }, settle_label);
+  return t => {
+    const u = Math.min(1, Math.max(0, (t - 1) / 8.5)), now = t0 + u * (t1 - t0);
+    const seen = prices.filter(p => p[0] <= now);
+    const last = seen.length ? seen[seen.length - 1][1] : prices[0][1];
+    mk.setAttribute("points", [...seen, [now, last]].map(([s, p]) => `${x(s)},${y(p)}`).join(" "));
+    us.setAttribute("points", `${x(t0)},${y(ours[0][1])} ${x(now)},${y(ours[0][1])}`);
+    dots.forEach(([s, c]) => c.style.opacity = s <= now ? 1 : 0);
+    const pct = p => Math.round(p * 100) + "%";
+    tagUs.textContent = "Us " + pct(ours[0][1]); tagMk.textContent = "Kalshi " + pct(last);
+    tagUs.setAttribute("x", x(now) + 18); tagMk.setAttribute("x", x(now) + 18);
+    tagUs.setAttribute("y", y(ours[0][1]) - 6); tagMk.setAttribute("y", Math.min(y(last) + 26, B - 6));
+    end.style.opacity = end2.style.opacity = ease((t - 9.7) / 0.6);
+  };
+}
+</script>
+</html>
