@@ -222,13 +222,16 @@ def trades_for(conn: sqlite3.Connection, run_id: str, ticker: str | None = None)
 # --- Runs (backtests and live) ---------------------------------------------------------
 
 
-def calibration_label(versions: list[str]) -> str:
+def calibration_label(versions: list[str], gated: bool = False) -> str:
     """How a run was calibrated, in words: raw, one frozen calibrator, or cross-validated folds.
 
     Forward-in-time folds (-fwd) are the honest backtest (#59 review). Older
     leave-one-film-out runs (-lofo-) learned from films that settled later, so
-    their label says so.
+    their label says so. A run that used the safety gate says that too: without
+    it, a gated run and its ungated twin would show the same name.
     """
+    if gated:
+        return calibration_label(versions) + " + safety gate"
     if not versions:
         return "raw (no calibration)"
     method = "isotonic" if "-iso-" in versions[0] else "Platt" if "-platt-" in versions[0] else ""
@@ -248,7 +251,7 @@ def runs(conn: sqlite3.Connection, show_test: bool = False) -> pd.DataFrame:
         """
         SELECT p.run_id, p.run_mode, MIN(p.model_version), COUNT(*),
                GROUP_CONCAT(DISTINCT m.event_ticker), MIN(p.as_of), MAX(p.as_of),
-               GROUP_CONCAT(DISTINCT p.calibrator_version),
+               GROUP_CONCAT(DISTINCT p.calibrator_version), COUNT(p.gate_version),
                (SELECT COUNT(*) FROM trades t JOIN predictions q ON q.id = t.prediction_id
                 WHERE q.run_id = p.run_id AND t.status IN ('filled', 'partial'))
         FROM predictions p JOIN markets m ON m.ticker = p.ticker
@@ -256,7 +259,7 @@ def runs(conn: sqlite3.Connection, show_test: bool = False) -> pd.DataFrame:
         """
     ).fetchall()
     out = []
-    for run_id, mode, model, n, events, first, last, cals, n_trades in rows:
+    for run_id, mode, model, n, events, first, last, cals, n_gated, n_trades in rows:
         events = events.split(",")
         splits = sorted({split_of_event.get(e, "unknown") for e in events})
         if not all(_visible(s, show_test) for s in splits):
@@ -267,7 +270,7 @@ def runs(conn: sqlite3.Connection, show_test: bool = False) -> pd.DataFrame:
                 "run_id": run_id,
                 "mode": mode,
                 "model": model,
-                "calibration": calibration_label(versions),
+                "calibration": calibration_label(versions, gated=n_gated > 0),
                 "splits": ", ".join(splits),
                 "films": len(events),
                 "events": sorted(events),
